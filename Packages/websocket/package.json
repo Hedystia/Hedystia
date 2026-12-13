@@ -1,6 +1,6 @@
 {
   "name": "@hedystia/ws",
-  "version": "2.5.1",
+  "version": "2.5.2",
   "description": "Native-runtime WebSocket server and client with topic pub/sub, binary controls and queue visibility.",
   "homepage": "https://docs.hedystia.com/plugins/websocket",
   "devDependencies": {

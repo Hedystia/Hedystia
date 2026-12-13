@@ -1,6 +1,6 @@
 {
   "name": "@hedystia/better-auth",
-  "version": "2.5.1",
+  "version": "2.5.2",
   "description": "Better Auth adapter for Hedystia DB with schema generation, transactions and validated pagination.",
   "homepage": "https://docs.hedystia.com",
   "private": false,
