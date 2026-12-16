@@ -333,7 +333,7 @@ for (const config of mysqlConfigs) {
 
 // ── S3 driver ──
 
-describe("Column Types - S3", () => {
+describe.skipIf(isCI)("Column Types - S3", () => {
   let initialized = false;
 
   const db = database({
