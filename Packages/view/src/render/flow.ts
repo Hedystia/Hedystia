@@ -7,9 +7,59 @@
 import { effect } from "../jsx/element";
 import { tick } from "../scheduler";
 import { isRawHTML } from "../server/trusted";
-import { onCleanup as signalOnCleanup, val } from "../signal";
+import { createDetachedRoot, onCleanup as signalOnCleanup, val } from "../signal";
 import type { Accessor } from "../types";
 import { adoptedNode, isHydrating, onHydrate, stageNode } from "./hydration";
+
+/** @internal - A rendered branch with its own reactive owner. */
+interface Branch {
+  nodes: Node[];
+  dispose: () => void;
+}
+
+/** @internal - Render content in an isolated reactive root (never tracked by the caller). */
+function createBranch(content: () => any): Branch {
+  let nodes: Node[] = [];
+  let dispose: (() => void) | undefined;
+  createDetachedRoot((stop) => {
+    dispose = stop;
+    nodes = resolveNodes(content());
+  });
+  return {
+    nodes,
+    dispose: () => dispose?.(),
+  };
+}
+
+/** @internal - Dispose a branch's reactive work and remove its DOM nodes. */
+function clearBranch(branch: Branch | null): void {
+  if (!branch) {
+    return;
+  }
+  branch.dispose();
+  removeNodes(branch.nodes);
+}
+
+/** @internal - Place branch nodes in order directly after a marker. */
+function placeBranches(container: Comment, branches: Branch[]): void {
+  const nodes: Node[] = [];
+  for (const branch of branches) {
+    nodes.push(...branch.nodes);
+  }
+  if (!container.parentNode) {
+    insertNodesAfter(container, nodes);
+    return;
+  }
+  let cursor: Node | null = container.nextSibling;
+  for (const node of nodes) {
+    if (node === cursor) {
+      cursor = cursor.nextSibling;
+    } else {
+      container.parentNode.insertBefore(node, cursor);
+    }
+  }
+  flushPending(nodes);
+}
 
 /**
  * Check if running in browser
@@ -130,29 +180,44 @@ export function Show<T>(props: { when: T | Accessor<T>; fallback?: any; children
   }
 
   let container = document.createComment("show");
-  let currentNodes: Node[] = [];
+  let branch: Branch | null = null;
   onHydrate((resolve) => {
     container = resolve(container);
-    currentNodes = currentNodes.map(resolve);
+    if (branch) {
+      branch.nodes = branch.nodes.map(resolve);
+    }
   });
 
+  const renderBranch = (content: any) => {
+    const previous = branch;
+    branch = null;
+    clearBranch(previous);
+    const next = createBranch(() => content);
+    branch = next;
+    if (next.nodes.length > 0) {
+      insertNodesAfter(container, next.nodes);
+    }
+  };
+
+  signalOnCleanup(() => {
+    const previous = branch;
+    branch = null;
+    clearBranch(previous);
+  });
+
+  let rendered = false;
+  let open = false;
   effect(() => {
-    const cond = val(props.when);
-
-    removeNodes(currentNodes);
-    currentNodes.length = 0;
-
-    if (cond) {
-      const nodes = resolveNodes(props.children);
-      currentNodes.push(...nodes);
-    } else if (props.fallback) {
-      const nodes = resolveNodes(props.fallback);
-      currentNodes.push(...nodes);
+    // Only the condition is tracked. Children run in their own root and
+    // their signal reads never subscribe this effect.
+    const nextOpen = Boolean(val(props.when));
+    if (rendered && nextOpen === open) {
+      // Keep the existing branch DOM when truthiness did not change.
+      return;
     }
-
-    if (currentNodes.length > 0) {
-      insertNodesAfter(container, currentNodes);
-    }
+    rendered = true;
+    open = nextOpen;
+    renderBranch(nextOpen ? props.children : props.fallback);
   });
 
   return container;
@@ -178,32 +243,65 @@ export function For<T>(props: {
   }
 
   let container = document.createComment("for");
-  let currentNodes: Node[] = [];
+  let records: Array<{ key: any; item: T; index: number; branch: Branch }> = [];
   onHydrate((resolve) => {
     container = resolve(container);
-    currentNodes = currentNodes.map(resolve);
+    for (const record of records) {
+      record.branch.nodes = record.branch.nodes.map(resolve);
+    }
+  });
+
+  signalOnCleanup(() => {
+    for (const record of records) {
+      clearBranch(record.branch);
+    }
+    records = [];
   });
 
   effect(() => {
     const items = val(props.each);
+    const list = Array.isArray(items) ? items : [];
+    const previous = records.slice();
+    const used = new Set<(typeof records)[number]>();
+    const next: typeof records = [];
 
-    // Remove old nodes
-    removeNodes(currentNodes);
-    currentNodes = [];
-
-    // Create new nodes
-    if (Array.isArray(items)) {
-      for (let i = 0; i < items.length; i++) {
-        const item = items[i]!;
-        const child = props.children(item, i);
-        // Children callback can return a single node or an array
-        const nodes = resolveNodes(child);
-        currentNodes.push(...nodes);
+    for (let i = 0; i < list.length; i++) {
+      const item = list[i]!;
+      const key = props.key ? props.key(item) : item;
+      let match: (typeof records)[number] | undefined;
+      for (const record of previous) {
+        if (used.has(record)) {
+          continue;
+        }
+        if (record.index === i && Object.is(record.key, key) && Object.is(record.item, item)) {
+          match = record;
+          break;
+        }
+      }
+      if (match) {
+        used.add(match);
+        next.push(match);
+      } else {
+        next.push({
+          key,
+          item,
+          index: i,
+          branch: createBranch(() => props.children(item, i)),
+        });
       }
     }
 
-    // Insert all nodes
-    insertNodesAfter(container, currentNodes);
+    for (const record of previous) {
+      if (!used.has(record)) {
+        clearBranch(record.branch);
+      }
+    }
+
+    records = next;
+    placeBranches(
+      container,
+      next.map((record) => record.branch),
+    );
   });
 
   return container;
@@ -228,30 +326,52 @@ export function Index<T>(props: {
   }
 
   let container = document.createComment("index");
-  let currentNodes: Node[] = [];
+  let records: Array<{ item: T; index: number; branch: Branch }> = [];
   onHydrate((resolve) => {
     container = resolve(container);
-    currentNodes = currentNodes.map(resolve);
+    for (const record of records) {
+      record.branch.nodes = record.branch.nodes.map(resolve);
+    }
+  });
+
+  signalOnCleanup(() => {
+    for (const record of records) {
+      clearBranch(record.branch);
+    }
+    records = [];
   });
 
   effect(() => {
     const items = val(props.each);
+    const list = Array.isArray(items) ? items : [];
+    const previous = records;
+    const next: typeof records = [];
 
-    // Remove old nodes
-    removeNodes(currentNodes);
-    currentNodes = [];
-
-    // Create new nodes
-    if (Array.isArray(items)) {
-      for (let i = 0; i < items.length; i++) {
-        const child = props.children(items[i]!, i);
-        const nodes = resolveNodes(child);
-        currentNodes.push(...nodes);
+    for (let i = 0; i < list.length; i++) {
+      const item = list[i]!;
+      const old = previous[i];
+      if (old && old.index === i && Object.is(old.item, item)) {
+        next.push(old);
+        continue;
       }
+      if (old) {
+        clearBranch(old.branch);
+      }
+      next.push({
+        item,
+        index: i,
+        branch: createBranch(() => props.children(item, i)),
+      });
+    }
+    for (let i = list.length; i < previous.length; i++) {
+      clearBranch(previous[i]!.branch);
     }
 
-    // Insert all nodes
-    insertNodesAfter(container, currentNodes);
+    records = next;
+    placeBranches(
+      container,
+      next.map((record) => record.branch),
+    );
   });
 
   return container;
@@ -279,15 +399,37 @@ export function Switch(props: { fallback?: any; children: any }): any {
   }
 
   let container = document.createComment("switch");
-  let currentNodes: Node[] = [];
+  let branch: Branch | null = null;
   onHydrate((resolve) => {
     container = resolve(container);
-    currentNodes = currentNodes.map(resolve);
+    if (branch) {
+      branch.nodes = branch.nodes.map(resolve);
+    }
   });
 
+  const renderBranch = (content: any) => {
+    const previous = branch;
+    branch = null;
+    clearBranch(previous);
+    const next = createBranch(() => content);
+    branch = next;
+    if (next.nodes.length > 0) {
+      insertNodesAfter(container, next.nodes);
+    }
+  };
+
+  signalOnCleanup(() => {
+    const previous = branch;
+    branch = null;
+    clearBranch(previous);
+  });
+
+  let rendered = false;
+  let currentMatch: any = null;
   effect(() => {
     const children = props.children;
-    let matched: any = null;
+    let match: any = null;
+    let content: any = props.fallback;
 
     if (Array.isArray(children)) {
       for (const child of children) {
@@ -295,26 +437,20 @@ export function Switch(props: { fallback?: any; children: any }): any {
           const when = (child as any)._matchWhen;
           const condition = val(when);
           if (condition) {
-            matched = (child as any)._matchChildren;
+            match = child;
+            content = (child as any)._matchChildren;
             break;
           }
         }
       }
     }
 
-    if (!matched) {
-      matched = props.fallback;
+    if (rendered && match === currentMatch) {
+      return;
     }
-
-    removeNodes(currentNodes);
-    currentNodes = [];
-
-    if (matched) {
-      currentNodes = resolveNodes(matched);
-      if (currentNodes.length > 0) {
-        insertNodesAfter(container, currentNodes);
-      }
-    }
+    rendered = true;
+    currentMatch = match;
+    renderBranch(content);
   });
 
   return container;
@@ -352,24 +488,27 @@ export function Portal(props: { mount?: HTMLElement; children: any }): any {
 
   let container = document.createComment("portal");
   const mountPoint = props.mount || document.body;
-  const rendered: Node[] = [];
+  let branch: Branch | null = null;
   onHydrate((resolve) => {
     container = resolve(container);
-    rendered.splice(0, rendered.length, ...rendered.map(resolve));
-    for (const node of rendered) {
-      mountPoint.appendChild(node);
+    if (branch) {
+      branch.nodes = branch.nodes.map(resolve);
+      for (const node of branch.nodes) {
+        mountPoint.appendChild(node);
+      }
     }
   });
 
   const doRender = () => {
-    removeNodes(rendered);
-    const nodes = resolveNodes(props.children);
-    rendered.length = 0;
-    rendered.push(...nodes);
+    const previous = branch;
+    branch = null;
+    clearBranch(previous);
+    const next = createBranch(() => props.children);
+    branch = next;
     if (isHydrating()) {
-      insertNodesAfter(container, rendered);
+      insertNodesAfter(container, next.nodes);
     } else {
-      for (const node of rendered) {
+      for (const node of next.nodes) {
         mountPoint.appendChild(node);
       }
     }
@@ -385,7 +524,10 @@ export function Portal(props: { mount?: HTMLElement; children: any }): any {
   });
 
   signalOnCleanup(() => {
-    removeNodes(rendered);
+    pendingInsertions.delete(container);
+    const previous = branch;
+    branch = null;
+    clearBranch(previous);
   });
 
   return container;
@@ -403,35 +545,50 @@ export function Suspense(props: { fallback?: any; children: any }): any {
   }
 
   let container = document.createComment("suspense");
-  let renderedNodes: Node[] = [];
-  let fallbackNodes: Node[] = [];
+  let renderedBranch: Branch | null = null;
+  let fallbackBranch: Branch | null = null;
   onHydrate((resolve) => {
     container = resolve(container);
-    renderedNodes = renderedNodes.map(resolve);
-    fallbackNodes = fallbackNodes.map(resolve);
+    if (renderedBranch) {
+      renderedBranch.nodes = renderedBranch.nodes.map(resolve);
+    }
+    if (fallbackBranch) {
+      fallbackBranch.nodes = fallbackBranch.nodes.map(resolve);
+    }
+  });
+
+  signalOnCleanup(() => {
+    const rendered = renderedBranch;
+    const fallback = fallbackBranch;
+    renderedBranch = null;
+    fallbackBranch = null;
+    clearBranch(rendered);
+    clearBranch(fallback);
   });
 
   initialRender(() => {
     try {
-      if (fallbackNodes.length > 0) {
-        removeNodes(fallbackNodes);
-        fallbackNodes = [];
+      if (fallbackBranch) {
+        clearBranch(fallbackBranch);
+        fallbackBranch = null;
       }
-      if (renderedNodes.length === 0 && props.children) {
-        renderedNodes = resolveNodes(props.children);
-        if (renderedNodes.length > 0) {
-          insertNodesAfter(container, renderedNodes);
+      if (!renderedBranch && props.children) {
+        const next = createBranch(() => props.children);
+        renderedBranch = next;
+        if (next.nodes.length > 0) {
+          insertNodesAfter(container, next.nodes);
         }
       }
     } catch {
-      if (renderedNodes.length > 0) {
-        removeNodes(renderedNodes);
-        renderedNodes = [];
+      if (renderedBranch) {
+        clearBranch(renderedBranch);
+        renderedBranch = null;
       }
-      if (props.fallback && fallbackNodes.length === 0) {
-        fallbackNodes = resolveNodes(props.fallback);
-        if (fallbackNodes.length > 0) {
-          insertNodesAfter(container, fallbackNodes);
+      if (props.fallback && !fallbackBranch) {
+        const next = createBranch(() => props.fallback);
+        fallbackBranch = next;
+        if (next.nodes.length > 0) {
+          insertNodesAfter(container, next.nodes);
         }
       }
     }
@@ -460,49 +617,52 @@ export function ErrorBoundary(props: {
   }
 
   let container = document.createComment("error-boundary");
-  let renderedNodes: Node[] = [];
+  let branch: Branch | null = null;
   let error: Error | null = null;
   onHydrate((resolve) => {
     container = resolve(container);
-    renderedNodes = renderedNodes.map(resolve);
+    if (branch) {
+      branch.nodes = branch.nodes.map(resolve);
+    }
+  });
+
+  const renderBranch = (content: any) => {
+    const previous = branch;
+    branch = null;
+    clearBranch(previous);
+    const next = createBranch(() => content);
+    branch = next;
+    if (next.nodes.length > 0) {
+      insertNodesAfter(container, next.nodes);
+    }
+  };
+
+  signalOnCleanup(() => {
+    const previous = branch;
+    branch = null;
+    clearBranch(previous);
   });
 
   const reset = () => {
     error = null;
-    removeNodes(renderedNodes);
-    renderedNodes = [];
     tick(() => {
       try {
-        renderedNodes = resolveNodes(props.children);
-        if (renderedNodes.length > 0) {
-          insertNodesAfter(container, renderedNodes);
-        }
+        renderBranch(props.children);
       } catch (e) {
         error = e instanceof Error ? e : new Error(String(e));
-        removeNodes(renderedNodes);
-        renderedNodes = [];
-        const fallback = props.fallback(error, reset);
-        renderedNodes = resolveNodes(fallback);
-        if (renderedNodes.length > 0) {
-          insertNodesAfter(container, renderedNodes);
-        }
+        clearBranch(branch);
+        branch = null;
+        renderBranch(props.fallback(error, reset));
       }
     });
   };
 
   initialRender(() => {
     try {
-      renderedNodes = resolveNodes(props.children);
-      if (renderedNodes.length > 0) {
-        insertNodesAfter(container, renderedNodes);
-      }
+      renderBranch(props.children);
     } catch (e) {
       error = e instanceof Error ? e : new Error(String(e));
-      const fallback = props.fallback(error, reset);
-      renderedNodes = resolveNodes(fallback);
-      if (renderedNodes.length > 0) {
-        insertNodesAfter(container, renderedNodes);
-      }
+      renderBranch(props.fallback(error, reset));
     }
   });
 
