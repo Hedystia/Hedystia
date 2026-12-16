@@ -1,6 +1,6 @@
 {
   "name": "@hedystia/swagger",
-  "version": "2.5.2",
+  "version": "2.5.3",
   "description": "Generate OpenAPI documentation and interactive API docs from Hedystia route schemas and custom headers.",
   "homepage": "https://docs.hedystia.com/plugins/swagger",
   "devDependencies": {

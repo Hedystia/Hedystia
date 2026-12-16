@@ -1,6 +1,6 @@
 {
   "name": "hedystia",
-  "version": "2.5.2",
+  "version": "2.5.3",
   "description": "Schema-first TypeScript HTTP server with typed routes, SSE, WebSockets and embedded route tests.",
   "homepage": "https://docs.hedystia.com",
   "dependencies": {
