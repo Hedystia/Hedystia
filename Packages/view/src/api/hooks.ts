@@ -102,10 +102,18 @@ export function cleanupHookRecord(record: HookRecord): void {
   record.disposed = true;
   for (let index = record.slots.length - 1; index >= 0; index--) {
     const slot = record.slots[index];
-    if (slot && typeof slot.cleanup === "function") {
+    if (!slot) {
+      continue;
+    }
+    if (typeof slot.cleanup === "function") {
       const cleanup = slot.cleanup;
       slot.cleanup = undefined;
       cleanup();
+    }
+    if (typeof slot.unsubscribe === "function") {
+      const unsubscribe = slot.unsubscribe;
+      slot.unsubscribe = undefined;
+      unsubscribe();
     }
   }
 }
@@ -198,7 +206,9 @@ export function useCallback<T extends (...args: any[]) => any>(callback: T, deps
   return useMemo(() => callback, deps);
 }
 
-function useEffectImpl(effect: () => void | (() => void), deps?: any[]): void {
+type EffectCallback = () => unknown;
+
+function useEffectImpl(effect: EffectCallback, deps?: any[]): void {
   const record = currentHook();
   const slot = nextSlot(record, () => ({
     deps: undefined as any[] | undefined,
@@ -220,19 +230,19 @@ function useEffectImpl(effect: () => void | (() => void), deps?: any[]): void {
       return;
     }
     const result = effect();
-    slot.cleanup = typeof result === "function" ? result : undefined;
+    slot.cleanup = typeof result === "function" ? (result as () => void) : undefined;
   });
 }
 
-export function useEffect(effect: () => void | (() => void), deps?: any[]): void {
+export function useEffect(effect: EffectCallback, deps?: any[]): void {
   useEffectImpl(effect, deps);
 }
 
-export function useLayoutEffect(effect: () => void | (() => void), deps?: any[]): void {
+export function useLayoutEffect(effect: EffectCallback, deps?: any[]): void {
   useEffectImpl(effect, deps);
 }
 
-export function useInsertionEffect(effect: () => void | (() => void), deps?: any[]): void {
+export function useInsertionEffect(effect: EffectCallback, deps?: any[]): void {
   useEffectImpl(effect, deps);
 }
 
@@ -342,6 +352,7 @@ export function use<T>(input: any): T {
     return useContext<T>(input);
   }
   if (input && typeof input.then === "function") {
+    const record = currentHook();
     let state = promiseState.get(input);
     if (!state) {
       state = { status: "pending" };
@@ -350,10 +361,16 @@ export function use<T>(input: any): T {
         (value: any) => {
           state!.status = "fulfilled";
           state!.value = value;
+          if (!record.disposed) {
+            record.requestRender();
+          }
         },
         (reason: any) => {
           state!.status = "rejected";
           state!.reason = reason;
+          if (!record.disposed) {
+            record.requestRender();
+          }
         },
       );
     }
@@ -363,7 +380,7 @@ export function use<T>(input: any): T {
     if (state.status === "rejected") {
       throw state.reason;
     }
-    throw input;
+    return undefined as T;
   }
   return input as T;
 }
