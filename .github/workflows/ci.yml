@@ -59,7 +59,7 @@ jobs:
             ca-certificates \
             curl \
             gpg \
-            openjdk-17-jre-headless
+            pipx
 
       - name: Install MariaDB 11.8
         run: |
@@ -68,6 +68,7 @@ jobs:
 
           sudo apt-get update
           sudo apt-get install -y mariadb-server mariadb-client
+
           sudo systemctl enable --now mariadb
 
           sudo mariadb <<'SQL'
@@ -102,6 +103,7 @@ jobs:
 
           sudo apt-get update
           sudo apt-get install -y postgresql-18 postgresql-client-18
+
           sudo systemctl enable --now postgresql
 
           sudo -u postgres psql --set ON_ERROR_STOP=1 <<'SQL'
@@ -109,16 +111,14 @@ jobs:
           CREATE DATABASE hedystia_test OWNER hedystia;
           SQL
 
-      - name: Install and start S3Mock 5.1.0
+      - name: Install and start Moto S3
         run: |
-          curl --fail --silent --show-error --location \
-            https://repo.maven.apache.org/maven2/com/adobe/testing/s3mock/5.1.0/s3mock-5.1.0-exec.jar \
-            --output /tmp/s3mock.jar
+          pipx install 'moto[server]'
 
-          COM_ADOBE_TESTING_S3MOCK_STORE_INITIAL_BUCKETS=hedystia-test,hedystia-test-coltypes \
-            nohup java -jar /tmp/s3mock.jar \
-              --server.port=9090 \
-              > /tmp/s3mock.log 2>&1 &
+          nohup "$HOME/.local/bin/moto_server" \
+            -H 127.0.0.1 \
+            -p 9090 \
+            > /tmp/moto.log 2>&1 &
 
       - name: Wait for services
         run: |
@@ -145,8 +145,8 @@ jobs:
           wait_for_service "PostgreSQL" \
             "pg_isready --host=127.0.0.1 --port=5432 --username=hedystia --dbname=hedystia_test"
 
-          wait_for_service "S3Mock" \
-            "curl --fail --silent http://127.0.0.1:9090/favicon.ico"
+          wait_for_service "Moto S3" \
+            "curl --fail --silent http://127.0.0.1:9090/"
 
       - name: Install dependencies
         run: pnpm install
@@ -158,14 +158,20 @@ jobs:
         run: pnpm run build
 
       - name: Test (Bun)
+        id: test-bun
         run: bun run test
 
       - name: Test (Node)
         run: npm test
 
       - name: Test Summary
-        if: always() && steps.setup-bun.outcome == 'success'
-        run: bun Actions/summary.js
+        if: always() && steps.setup-bun.outcome == 'success' && steps.test-bun.outcome != 'skipped'
+        run: |
+          if [ -f test-results.json ]; then
+            bun Actions/summary.js
+          else
+            echo "::warning::test-results.json was not generated; skipping the test summary."
+          fi
 
       - name: Show service logs on failure
         if: failure()
@@ -178,6 +184,6 @@ jobs:
           sudo journalctl -u postgresql --no-pager -n 100 || true
           echo "::endgroup::"
 
-          echo "::group::S3Mock"
-          cat /tmp/s3mock.log || true
+          echo "::group::Moto S3"
+          cat /tmp/moto.log || true
           echo "::endgroup::"
