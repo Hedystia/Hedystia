@@ -44,6 +44,21 @@ jobs:
           --health-timeout 5s
           --health-retries 10
 
+      s3:
+        image: adobe/s3mock:5.2
+        ports:
+          - 9090:9090
+        env:
+          S3_URL: http://127.0.0.1:9090
+          S3_KEY_ID: admin
+          S3_ACCESS_KEY: password
+          COM_ADOBE_TESTING_S3MOCK_STORE_INITIAL_BUCKETS: hedystia-test,hedystia-test-coltypes
+        options: >-
+          --health-cmd="wget --spider -q http://localhost:9090/favicon.ico"
+          --health-interval=5s
+          --health-timeout=3s
+          --health-retries=12
+
     env:
       CI: true
 
