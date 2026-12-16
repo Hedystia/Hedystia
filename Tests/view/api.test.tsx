@@ -13,10 +13,15 @@ import {
   createRef,
   forwardRef,
   hydrateRoot,
+  lazy,
   memo,
   mount,
   render as renderInto,
+  renderToPipeableStream,
+  renderToReadableStream,
+  Suspense,
   unmountComponentAtNode,
+  use,
   useCallback,
   useContext,
   useEffect,
@@ -227,5 +232,86 @@ describe("View API", () => {
     }
     mount(App, target);
     expect(target.querySelector("#theme")?.textContent).toBe("dark");
+  });
+
+  it("streams server HTML through readable and pipeable streams", async () => {
+    const page = createElement("main", null, createElement("p", null, "streamed"));
+    const stream = renderToReadableStream(page);
+    await stream.allReady;
+    const reader = stream.getReader();
+    const decoder = new TextDecoder();
+    let html = "";
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) {
+        break;
+      }
+      html += decoder.decode(value, { stream: true });
+    }
+    expect(html).toContain("<main><p>streamed</p></main>");
+
+    let output = "";
+    let shellReady = 0;
+    let allReady = 0;
+    renderToPipeableStream(page, {
+      onShellReady: () => {
+        shellReady++;
+      },
+      onAllReady: () => {
+        allReady++;
+      },
+    }).pipe({
+      write(chunk: string) {
+        output += chunk;
+      },
+      end() {},
+    });
+    expect(output).toContain("<main><p>streamed</p></main>");
+    expect(shellReady).toBe(1);
+    expect(allReady).toBe(1);
+  });
+
+  it("shows a Suspense fallback while a lazy component loads", async () => {
+    let resolveLoader!: (value: any) => void;
+    const loader = new Promise((resolve) => {
+      resolveLoader = resolve;
+    });
+    const LazyContent = lazy(() => loader);
+    const target = createTarget();
+    mount(
+      () =>
+        createElement(
+          "div",
+          null,
+          createElement(Suspense, {
+            fallback: createElement("p", null, "loading"),
+            children: createElement(LazyContent, {}),
+          }),
+        ),
+      target,
+    );
+    expect(target.textContent).toBe("loading");
+    resolveLoader({
+      default: () => createElement("span", null, "loaded"),
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(target.textContent).toBe("loaded");
+  });
+
+  it("resolves use with a promise and rerenders when it settles", async () => {
+    let resolvePromise!: (value: string) => void;
+    const promise = new Promise<string>((resolve) => {
+      resolvePromise = resolve;
+    });
+    const target = createTarget();
+    function App() {
+      const value = use(promise);
+      return createElement("p", null, value ?? "waiting");
+    }
+    renderInto(createElement(App, {}), target);
+    expect(target.textContent).toBe("waiting");
+    resolvePromise("done");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(target.textContent).toBe("done");
   });
 });
