@@ -29,20 +29,6 @@ jobs:
       S3_KEY_ID: admin
       S3_ACCESS_KEY: password
     services:
-      mysql:
-        image: mariadb:11.8
-        env:
-          MARIADB_DATABASE: hedystia_test
-          MARIADB_USER: hedystia
-          MARIADB_PASSWORD: hedystia
-          MARIADB_ROOT_PASSWORD: root
-        ports:
-          - 3306:3306
-        options: >-
-          --health-cmd="healthcheck.sh --connect --innodb_initialized"
-          --health-interval=10s
-          --health-timeout=5s
-          --health-retries=5
       postgres:
         image: postgres:18-alpine
         env:
@@ -77,9 +63,50 @@ jobs:
         with:
           node-version: 22
       - name: Setup Bun
+        id: setup-bun
         uses: oven-sh/setup-bun@v2
         with:
           bun-version-file: package.json
+      - name: Install MariaDB 11.8
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y curl ca-certificates
+
+          curl -LsS https://r.mariadb.com/downloads/mariadb_repo_setup \
+            | sudo bash -s -- --mariadb-server-version="mariadb-11.8"
+
+          sudo apt-get update
+          sudo apt-get install -y mariadb-server mariadb-client
+
+      - name: Configure MariaDB
+        run: |
+          sudo systemctl enable --now mariadb
+
+          sudo mariadb <<'SQL'
+          CREATE DATABASE IF NOT EXISTS hedystia_test;
+
+          CREATE USER IF NOT EXISTS 'hedystia'@'%'
+            IDENTIFIED BY 'hedystia';
+
+          GRANT ALL PRIVILEGES ON hedystia_test.*
+            TO 'hedystia'@'%';
+
+          FLUSH PRIVILEGES;
+          SQL
+
+      - name: Wait for MariaDB
+        run: |
+          for attempt in {1..30}; do
+            if mariadb-admin ping --host=127.0.0.1 --silent; then
+              exit 0
+            fi
+
+            sleep 2
+          done
+
+          echo "MariaDB failed to become ready."
+          sudo journalctl -u mariadb --no-pager
+          exit 1
       - name: Install dependencies
         run: pnpm install
       - name: Lint
@@ -91,5 +118,5 @@ jobs:
       - name: Test (Node)
         run: npm test
       - name: Test Summary
-        if: always()
+        if: always() && steps.setup-bun.outcome == 'success'
         run: bun Actions/summary.js
