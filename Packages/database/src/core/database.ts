@@ -271,8 +271,36 @@ export function database<const S extends readonly AnyTableDef[] | Record<string,
 
     if (config.syncSchemas) {
       const allMetadata = driver.getAllTableColumns ? await driver.getAllTableColumns() : null;
+      const tables = Array.from(registry.getAllTables()).map(([, meta]) => meta);
+      const ordered: TableMetadata[] = [];
+      const visited = new Set<string>();
+      const visiting = new Set<string>();
 
-      const syncPromises = Array.from(registry.getAllTables()).map(async ([, tableMeta]) => {
+      const visit = (tableMeta: TableMetadata) => {
+        if (visited.has(tableMeta.name) || visiting.has(tableMeta.name)) {
+          return;
+        }
+        visiting.add(tableMeta.name);
+        for (const col of tableMeta.columns) {
+          const ref = col.references?.table;
+          if (!ref || ref === tableMeta.name) {
+            continue;
+          }
+          const dep = tables.find((t) => t.name === ref);
+          if (dep) {
+            visit(dep);
+          }
+        }
+        visiting.delete(tableMeta.name);
+        visited.add(tableMeta.name);
+        ordered.push(tableMeta);
+      };
+
+      for (const tableMeta of tables) {
+        visit(tableMeta);
+      }
+
+      for (const tableMeta of ordered) {
         const existingCols = allMetadata ? allMetadata[tableMeta.name] : null;
         const exists = allMetadata ? !!existingCols : await driver.tableExists(tableMeta.name);
 
@@ -286,8 +314,7 @@ export function database<const S extends readonly AnyTableDef[] | Record<string,
             .map((colMeta) => driver.addColumn(tableMeta.name, colMeta));
           await Promise.all(addColumnPromises);
         }
-      });
-      await Promise.all(syncPromises);
+      }
     }
 
     if (config.runMigrations && config.migrations) {
