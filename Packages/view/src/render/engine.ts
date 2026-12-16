@@ -4,7 +4,7 @@
  * Mounts components to the DOM and manages the render cycle.
  */
 
-import { Fragment } from "../jsx/element";
+import { Fragment, renderComponentElement } from "../jsx/element";
 import { createRoot, Owner } from "../signal";
 import type { Component, Owner as OwnerType } from "../types";
 import { flushPending, resolveNodes } from "./flow";
@@ -47,7 +47,7 @@ function createApp(component: Component<{}>, target: HTMLElement, reuse: boolean
     dispose = stop;
     root = Owner;
     const render = () => {
-      const result = component({});
+      const result = renderComponentElement(component, {});
       const nodes = resolveNodes(
         typeof result === "function" ? Fragment({ children: result }) : result,
       );
