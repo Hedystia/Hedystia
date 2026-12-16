@@ -9,14 +9,436 @@ import { SVG_ATTR_MAP, SVG_ELEMENTS, SVG_NS } from "../dom/svg";
 
 export { SVG_ATTR_MAP, SVG_ELEMENTS, SVG_NS } from "../dom/svg";
 
+import {
+  beginHooks,
+  cleanupHookRecord,
+  createHookRecord,
+  finishHooks,
+  flushCommitEffects,
+  getActiveHookRecord,
+  type HookRecord,
+  setActiveHookRecord,
+} from "../api/hooks";
 import type { JSX } from "../jsx.d";
 import { flushPending, resolveNodes } from "../render/flow";
 import { onHydrate, stageNode } from "../render/hydration";
 import { tick } from "../scheduler";
 import { isRawHTML } from "../server/trusted";
-import { adopt, Owner, onCleanup, runComputation, val } from "../signal";
+import {
+  addOwnerCleanup,
+  adopt,
+  createScope,
+  Listener,
+  Owner,
+  onCleanup,
+  runComputation,
+  setListener,
+  setOwner,
+  val,
+} from "../signal";
 import { createStaticNode } from "../static/node";
-import type { Accessor, Computation } from "../types";
+import type { Accessor, Computation, Owner as OwnerType } from "../types";
+
+const MEMO_TYPE = Symbol.for("react.memo");
+const FORWARD_REF_TYPE = Symbol.for("react.forward_ref");
+
+/** @internal */
+export interface ComponentRecord extends HookRecord {
+  type: any;
+  props: any;
+  scope: { owner: OwnerType; dispose: () => void } | null;
+  parentOwner: OwnerType | null;
+  startMarker: Comment | null;
+  endMarker: Comment | null;
+  nodes: Node[];
+  dispose: () => void;
+  rerender: (force?: boolean) => void;
+  isClass?: boolean;
+  instance?: any;
+  classState?: any;
+  mounted?: boolean;
+  pendingCallbacks?: Array<() => void>;
+}
+
+const componentMarkerRecords = new WeakMap<Comment, ComponentRecord>();
+const elementProps = new WeakMap<Node, { type: string; props: Record<string, any> }>();
+
+/** @internal */
+export function getElementProps(
+  node: Node,
+): { type: string; props: Record<string, any> } | undefined {
+  return elementProps.get(node);
+}
+
+/** @internal */
+export function collectComponentRecords(root: Node): ComponentRecord[] {
+  const found = new Set<ComponentRecord>();
+  const visit = (node: Node) => {
+    if (node instanceof Comment) {
+      const record = componentMarkerRecords.get(node);
+      if (record) {
+        found.add(record);
+      }
+    }
+    const children = (node as any).childNodes;
+    if (children) {
+      for (let index = 0; index < children.length; index++) {
+        visit(children[index]);
+      }
+    }
+  };
+  visit(root);
+  return Array.from(found);
+}
+
+/** @internal */
+export function disposeComponentRecords(root: Node): void {
+  for (const record of collectComponentRecords(root)) {
+    record.dispose();
+  }
+}
+
+function removeRecordNodes(record: ComponentRecord): void {
+  for (const node of record.nodes) {
+    node.parentNode?.removeChild(node);
+  }
+  record.nodes = [];
+  if (record.startMarker) {
+    componentMarkerRecords.delete(record.startMarker);
+    record.startMarker.parentNode?.removeChild(record.startMarker);
+    record.startMarker = null;
+  }
+  if (record.endMarker) {
+    record.endMarker.parentNode?.removeChild(record.endMarker);
+    record.endMarker = null;
+  }
+}
+
+/** @internal - Invoke a function or class component with compatible hooks and direct element updates. */
+export function renderComponentElement(type: any, props: any): JSX.Element {
+  // Exotic component wrappers (memo/forwardRef).
+  if (type && typeof type === "object") {
+    if (type.$$typeof === FORWARD_REF_TYPE) {
+      const render = type.render;
+      return renderComponentElement(
+        (componentProps: any) => render(componentProps, componentProps.ref ?? null),
+        props,
+      );
+    }
+    if (type.$$typeof === MEMO_TYPE) {
+      return renderComponentElement(type.type, props);
+    }
+  }
+  if (typeof type === "function" && type.prototype && typeof type.prototype.render === "function") {
+    return mountClassComponent(type, props);
+  }
+  if (!isBrowser) {
+    const parentRecord = getActiveHookRecord();
+    const record = createHookRecord(() => {}, parentRecord) as ComponentRecord;
+    const previousActive = setActiveHookRecord(record);
+    try {
+      beginHooks(record);
+      const result = type(props);
+      finishHooks(record);
+      return result;
+    } finally {
+      setActiveHookRecord(previousActive);
+    }
+  }
+  return invokeFunctionComponent(type, props);
+}
+
+function invokeFunctionComponent(type: any, props: any): JSX.Element {
+  const parentRecord = getActiveHookRecord();
+  const parentOwner = Owner;
+  const parentListener = Listener;
+  const record = createHookRecord(() => record.rerender(), parentRecord) as ComponentRecord;
+  record.type = type;
+  record.props = props;
+  record.scope = null;
+  record.parentOwner = parentOwner;
+  record.startMarker = null;
+  record.endMarker = null;
+  record.nodes = [];
+  record.dispose = () => {
+    if (record.disposed) {
+      return;
+    }
+    cleanupHookRecord(record);
+    const scope = record.scope;
+    record.scope = null;
+    if (scope) {
+      scope.dispose();
+    }
+    if (record.startMarker || record.nodes.length > 0) {
+      removeRecordNodes(record);
+    }
+  };
+  record.onFirstHook = () => {
+    if (record.scope) {
+      return;
+    }
+    addOwnerCleanup(parentOwner, () => record.dispose());
+    const scope = createScope(parentOwner);
+    record.scope = scope;
+    setOwner(scope.owner);
+    setListener(null);
+  };
+  record.rerender = () => {
+    if (record.disposed || record.rendering || !record.startMarker || !record.endMarker) {
+      return;
+    }
+    const previousScope = record.scope;
+    record.scope = null;
+    if (previousScope) {
+      previousScope.dispose();
+    }
+    for (const node of record.nodes) {
+      node.parentNode?.removeChild(node);
+    }
+    record.nodes = [];
+
+    const scope = createScope(parentOwner);
+    record.scope = scope;
+    const renderOwner = Owner;
+    const renderListener = Listener;
+    const previousActive = setActiveHookRecord(record);
+    setOwner(scope.owner);
+    setListener(null);
+    let result: any;
+    try {
+      beginHooks(record);
+      result = type(record.props);
+    } finally {
+      finishHooks(record);
+      setActiveHookRecord(previousActive);
+      setOwner(renderOwner);
+      setListener(renderListener);
+    }
+    const nodes = resolveNodes(result);
+    const parent = record.endMarker.parentNode ?? record.startMarker.parentNode;
+    if (parent) {
+      for (const node of nodes) {
+        parent.insertBefore(node, record.endMarker);
+      }
+      flushPending(nodes);
+    }
+    record.nodes = nodes;
+    flushCommitEffects(record);
+  };
+
+  const previousActive = setActiveHookRecord(record);
+  let result: any;
+  try {
+    beginHooks(record);
+    result = type(props);
+  } catch (error) {
+    finishHooks(record);
+    setActiveHookRecord(previousActive);
+    setOwner(parentOwner);
+    setListener(parentListener);
+    const failedScope = record.scope as { owner: OwnerType; dispose: () => void } | null;
+    record.scope = null;
+    failedScope?.dispose();
+    throw error;
+  }
+  finishHooks(record);
+  setActiveHookRecord(previousActive);
+  setOwner(parentOwner);
+  setListener(parentListener);
+
+  if (!record.usedHooks) {
+    return result;
+  }
+
+  const nodes = resolveNodes(result);
+  const start = document.createComment("view:component");
+  const end = document.createComment("view:component:end");
+  componentMarkerRecords.set(start, record);
+  record.startMarker = start;
+  record.endMarker = end;
+  record.nodes = nodes;
+  const fragment = document.createDocumentFragment();
+  fragment.appendChild(start);
+  for (const node of nodes) {
+    fragment.appendChild(node);
+  }
+  fragment.appendChild(end);
+  flushCommitEffects(record);
+  return fragment as unknown as JSX.Element;
+}
+
+function mountClassComponent(type: any, props: any): JSX.Element {
+  const parentOwner = Owner;
+  const parentListener = Listener;
+  const parentRecord = getActiveHookRecord();
+  const record = createHookRecord(() => record.rerender(), parentRecord) as ComponentRecord;
+  record.type = type;
+  record.props = props;
+  record.scope = null;
+  record.parentOwner = parentOwner;
+  record.startMarker = null;
+  record.endMarker = null;
+  record.nodes = [];
+  record.isClass = true;
+  record.mounted = false;
+  record.pendingCallbacks = [];
+
+  const scope = createScope(parentOwner);
+  record.scope = scope;
+  addOwnerCleanup(parentOwner, () => record.dispose());
+
+  const instance = new type(props);
+  instance.props = props;
+  instance.state = instance.state ?? {};
+  instance._record = record;
+  record.instance = instance;
+  if (type.contextType) {
+    let owner: OwnerType | null = parentOwner;
+    while (owner) {
+      if (owner._context && type.contextType._id in owner._context) {
+        instance.context = val(owner._context[type.contextType._id]);
+        break;
+      }
+      owner = owner._owner;
+    }
+    if (instance.context === undefined) {
+      instance.context = type.contextType._defaultValue;
+    }
+  }
+  if (typeof type.getDerivedStateFromProps === "function") {
+    const derived = type.getDerivedStateFromProps(props, instance.state);
+    if (derived != null) {
+      instance.state = { ...instance.state, ...derived };
+    }
+  }
+
+  record.dispose = () => {
+    if (record.disposed) {
+      return;
+    }
+    if (record.mounted && typeof instance.componentWillUnmount === "function") {
+      instance.componentWillUnmount();
+    }
+    record.disposed = true;
+    cleanupHookRecord(record);
+    const currentScope = record.scope;
+    record.scope = null;
+    if (currentScope) {
+      currentScope.dispose();
+    }
+    if (record.startMarker || record.nodes.length > 0) {
+      removeRecordNodes(record);
+    }
+  };
+
+  record.rerender = (force?: boolean) => {
+    if (record.disposed || record.rendering) {
+      return;
+    }
+    const start = record.startMarker;
+    const end = record.endMarker;
+    if (start && end) {
+      const previousProps = instance.props;
+      const previousState = instance.state;
+      if (typeof type.getDerivedStateFromProps === "function") {
+        const derived = type.getDerivedStateFromProps(previousProps, previousState);
+        if (derived != null) {
+          instance.state = { ...previousState, ...derived };
+        }
+      }
+      if (!force && typeof instance.shouldComponentUpdate === "function") {
+        if (!instance.shouldComponentUpdate(previousProps, instance.state, instance.context)) {
+          return;
+        }
+      }
+      if (typeof instance.componentWillUpdate === "function") {
+        instance.componentWillUpdate(previousProps, instance.state, instance.context);
+      }
+      const previousScope = record.scope;
+      record.scope = null;
+      if (previousScope) {
+        previousScope.dispose();
+      }
+      for (const node of record.nodes) {
+        node.parentNode?.removeChild(node);
+      }
+      record.nodes = [];
+      const nextScope = createScope(parentOwner);
+      record.scope = nextScope;
+      const renderOwner = Owner;
+      const renderListener = Listener;
+      setOwner(nextScope.owner);
+      setListener(null);
+      let result: any;
+      try {
+        result = instance.render();
+      } finally {
+        setOwner(renderOwner);
+        setListener(renderListener);
+      }
+      const nodes = resolveNodes(result);
+      const parent = end.parentNode ?? start.parentNode;
+      if (parent) {
+        for (const node of nodes) {
+          parent.insertBefore(node, end);
+        }
+        flushPending(nodes);
+      }
+      record.nodes = nodes;
+      const snapshot =
+        typeof instance.getSnapshotBeforeUpdate === "function"
+          ? instance.getSnapshotBeforeUpdate(previousProps, previousState)
+          : undefined;
+      if (typeof instance.componentDidUpdate === "function") {
+        instance.componentDidUpdate(previousProps, previousState, snapshot);
+      }
+      const callbacks = record.pendingCallbacks?.splice(0) ?? [];
+      for (const callback of callbacks) {
+        callback();
+      }
+      return;
+    }
+  };
+
+  let result: any;
+  const previousActive = setActiveHookRecord(record);
+  setOwner(scope.owner);
+  setListener(null);
+  try {
+    if (typeof instance.componentWillMount === "function") {
+      instance.componentWillMount();
+    }
+    result = instance.render();
+  } finally {
+    setActiveHookRecord(previousActive);
+    setOwner(parentOwner);
+    setListener(parentListener);
+  }
+  const nodes = resolveNodes(result);
+  const start = document.createComment("view:component");
+  const end = document.createComment("view:component:end");
+  componentMarkerRecords.set(start, record);
+  record.startMarker = start;
+  record.endMarker = end;
+  record.nodes = nodes;
+  record.mounted = true;
+  record.rendering = false;
+  const fragment = document.createDocumentFragment();
+  fragment.appendChild(start);
+  for (const node of nodes) {
+    fragment.appendChild(node);
+  }
+  fragment.appendChild(end);
+  if (typeof instance.componentDidMount === "function") {
+    instance.componentDidMount();
+  }
+  const callbacks = record.pendingCallbacks?.splice(0) ?? [];
+  for (const callback of callbacks) {
+    callback();
+  }
+  return fragment as unknown as JSX.Element;
+}
 
 /**
  * Function component type
@@ -46,9 +468,12 @@ const isBrowser = typeof document !== "undefined";
 export function jsx<P>(type: ElementType<P>, props: P): JSX.Element {
   const { children, ...rest } = (props || {}) as Record<string, any>;
 
-  // Handle function components
-  if (typeof type === "function") {
-    return type(props);
+  // Handle function components and exotic component objects
+  if (
+    typeof type === "function" ||
+    (type && typeof type === "object" && "$$typeof" in (type as any))
+  ) {
+    return renderComponentElement(type, props);
   }
 
   // SSR mode: return serializable element representation
@@ -72,6 +497,7 @@ export function jsx<P>(type: ElementType<P>, props: P): JSX.Element {
     applyChildren(element, children);
   }
 
+  elementProps.set(element, { type, props: { children, ...rest } });
   return element as unknown as JSX.Element;
 }
 
@@ -91,9 +517,12 @@ export function jsxs<P>(
 ): JSX.Element | (HTMLElement | SVGElement | Text | Comment)[] {
   const { children, ...rest } = (props || {}) as Record<string, any>;
 
-  // Handle function components
-  if (typeof type === "function") {
-    return type(props);
+  // Handle function components and exotic component objects
+  if (
+    typeof type === "function" ||
+    (type && typeof type === "object" && "$$typeof" in (type as any))
+  ) {
+    return renderComponentElement(type, props);
   }
 
   // Handle Fragment
@@ -128,6 +557,7 @@ export function jsxs<P>(
     applyChildren(element, children);
   }
 
+  elementProps.set(element, { type, props: { children, ...rest } });
   return element as unknown as JSX.Element;
 }
 
@@ -246,6 +676,16 @@ function applyProp(element: Element, key: string, value: any, isSvg = false): vo
     } else {
       element.setAttribute("class", normalize(value));
     }
+  } else if (key === "dangerouslySetInnerHTML") {
+    const html = value && typeof value === "object" ? value.__html : value;
+    if (typeof html === "function") {
+      effect(() => {
+        const next = html();
+        (element as HTMLElement).innerHTML = next == null ? "" : String(next);
+      });
+    } else {
+      (element as HTMLElement).innerHTML = html == null ? "" : String(html);
+    }
   } else if (key === "innerHTML" || key === "innerText" || key === "textContent") {
     if (typeof value === "function") {
       effect(() => {
@@ -255,14 +695,25 @@ function applyProp(element: Element, key: string, value: any, isSvg = false): vo
     } else {
       (element as HTMLElement)[key] = String(value);
     }
-  } else if (key === "ref" && typeof value === "function") {
+  } else if (
+    key === "ref" &&
+    value !== null &&
+    (typeof value === "function" || typeof value === "object")
+  ) {
     let cancelled = false;
     onCleanup(() => {
       cancelled = true;
+      if (typeof value === "object" && "current" in value) {
+        value.current = null;
+      }
     });
     tick(() => {
       if (!cancelled) {
-        value(element);
+        if (typeof value === "function") {
+          value(element);
+        } else if ("current" in value) {
+          value.current = element;
+        }
       }
     });
   } else if ((key === "value" || key === "checked") && !isSvg && key in element) {
@@ -298,6 +749,8 @@ function applyProp(element: Element, key: string, value: any, isSvg = false): vo
     } else {
       setProp(value);
     }
+  } else if (key === "children") {
+    return;
   } else if (typeof value === "function" && !key.startsWith("on")) {
     applyReactiveProp(element, attrName, value);
   } else {
