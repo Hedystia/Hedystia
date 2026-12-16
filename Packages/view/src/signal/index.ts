@@ -4,12 +4,14 @@
 
 export type { Computed, Owner as OwnerType, ReadonlySignal, Signal } from "../types";
 export {
+  addOwnerCleanup,
   adopt,
   batch,
   cleanNode,
   cleanupSources,
   createDetachedRoot,
   createRoot,
+  createScope,
   getOwner,
   Listener,
   memo,
@@ -18,6 +20,8 @@ export {
   peek,
   runComputation,
   set,
+  setListener,
+  setOwner,
   sig,
   untrack,
   update,
