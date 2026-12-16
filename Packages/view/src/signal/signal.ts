@@ -496,11 +496,28 @@ export function batch(fn: () => void): void {
  * Create a reactive root context
  */
 export function createRoot<T>(fn: (dispose: () => void) => T, detachedOwner?: OwnerType | null): T {
+  return createRootNode(fn, detachedOwner, true);
+}
+
+/**
+ * Create a reactive root that inherits context but is disposed explicitly by its owner.
+ * It is not registered in the parent's owned list, so parent re-runs cannot destroy it.
+ * @internal
+ */
+export function createDetachedRoot<T>(fn: (dispose: () => void) => T, owner?: OwnerType | null): T {
+  return createRootNode(fn, owner, false);
+}
+
+function createRootNode<T>(
+  fn: (dispose: () => void) => T,
+  detachedOwner: OwnerType | null | undefined,
+  adoptRoot: boolean,
+): T {
   const prevOwner = Owner;
   const prevListener = Listener;
   const parent = detachedOwner === undefined ? prevOwner : detachedOwner;
   const root: OwnerType = { _owned: null, _cleanups: null, _owner: parent, _context: null };
-  if (parent) {
+  if (parent && adoptRoot) {
     if (parent._owned === null) {
       parent._owned = [];
     }
