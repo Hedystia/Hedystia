@@ -115,12 +115,22 @@ jobs:
         run: |
           pipx install 'moto[server]'
 
-          nohup "$HOME/.local/bin/moto_server" \
-            -H 127.0.0.1 \
-            -p 9090 \
-            > /tmp/moto.log 2>&1 &
+          sudo tee /etc/systemd/system/moto-s3.service > /dev/null <<EOF
+          [Unit]
+          Description=Moto S3 server
 
-          echo $! > /tmp/moto.pid
+          [Service]
+          User=$(id -un)
+          Environment=HOME=$HOME
+          ExecStart=$HOME/.local/bin/moto_server -H 127.0.0.1 -p 9090
+          Restart=on-failure
+
+          [Install]
+          WantedBy=multi-user.target
+          EOF
+
+          sudo systemctl daemon-reload
+          sudo systemctl enable --now moto-s3
 
       - name: Wait for services
         run: |
@@ -142,12 +152,8 @@ jobs:
             echo "::error::$name failed to become ready."
 
             if [ "$name" = "Moto S3" ]; then
-              echo "::group::Moto process"
-              ps aux | grep '[m]oto_server' || true
-              echo "::endgroup::"
-
               echo "::group::Moto logs"
-              cat /tmp/moto.log || true
+              sudo journalctl -u moto-s3 --no-pager -n 100 || true
               echo "::endgroup::"
             fi
 
@@ -202,5 +208,5 @@ jobs:
           echo "::endgroup::"
 
           echo "::group::Moto S3"
-          cat /tmp/moto.log || true
+          sudo journalctl -u moto-s3 --no-pager -n 100 || true
           echo "::endgroup::"
