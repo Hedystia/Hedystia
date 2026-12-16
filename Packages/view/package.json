@@ -65,6 +65,36 @@
       "types": "./dist/islands/index.d.cts",
       "import": "./dist/islands/index.mjs",
       "require": "./dist/islands/index.cjs"
+    },
+    "./api": {
+      "types": "./dist/api/index.d.cts",
+      "import": "./dist/api/index.mjs",
+      "require": "./dist/api/index.cjs"
+    },
+    "./api/jsx-runtime": {
+      "types": "./dist/api/jsx-runtime.d.cts",
+      "import": "./dist/api/jsx-runtime.mjs",
+      "require": "./dist/api/jsx-runtime.cjs"
+    },
+    "./api/jsx-dev-runtime": {
+      "types": "./dist/api/jsx-dev-runtime.d.cts",
+      "import": "./dist/api/jsx-dev-runtime.mjs",
+      "require": "./dist/api/jsx-dev-runtime.cjs"
+    },
+    "./api/render": {
+      "types": "./dist/api/render.d.cts",
+      "import": "./dist/api/render.mjs",
+      "require": "./dist/api/render.cjs"
+    },
+    "./api/client": {
+      "types": "./dist/api/client.d.cts",
+      "import": "./dist/api/client.mjs",
+      "require": "./dist/api/client.cjs"
+    },
+    "./api/server": {
+      "types": "./dist/api/server.d.cts",
+      "import": "./dist/api/server.mjs",
+      "require": "./dist/api/server.cjs"
     }
   },
   "scripts": {
