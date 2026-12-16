@@ -4,6 +4,47 @@
  * Fine-grained signals, no Virtual DOM, real DOM nodes.
  */
 
+// Component API
+export {
+  Children,
+  cloneElement,
+  createContext,
+  createElement,
+  createFactory,
+  createPortal,
+  createRef,
+  findDOMNode,
+  flushSync,
+  forwardRef,
+  hydrateRoot,
+  isElement,
+  isFragment,
+  isMemo,
+  isValidElement,
+  lazy,
+  PureComponent,
+  render,
+  startTransition,
+  unmountComponentAtNode,
+  unstable_batchedUpdates,
+  useCallback,
+  useContext,
+  useDebugValue,
+  useDeferredValue,
+  useEffect,
+  useEffectEvent,
+  useId,
+  useImperativeHandle,
+  useInsertionEffect,
+  useLayoutEffect,
+  useMemo,
+  useReducer,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  useTransition,
+  version,
+} from "./api";
 // Context
 export { ctx, use } from "./context";
 // Fetch
