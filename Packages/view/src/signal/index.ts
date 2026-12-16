@@ -8,6 +8,7 @@ export {
   batch,
   cleanNode,
   cleanupSources,
+  createDetachedRoot,
   createRoot,
   getOwner,
   Listener,
