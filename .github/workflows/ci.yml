@@ -120,11 +120,15 @@ jobs:
             -p 9090 \
             > /tmp/moto.log 2>&1 &
 
+          echo $! > /tmp/moto.pid
+
       - name: Wait for services
         run: |
           wait_for_service() {
             local name="$1"
             local check="$2"
+
+            echo "Waiting for $name..."
 
             for attempt in {1..60}; do
               if eval "$check"; then
@@ -135,7 +139,18 @@ jobs:
               sleep 2
             done
 
-            echo "$name failed to become ready."
+            echo "::error::$name failed to become ready."
+
+            if [ "$name" = "Moto S3" ]; then
+              echo "::group::Moto process"
+              ps aux | grep '[m]oto_server' || true
+              echo "::endgroup::"
+
+              echo "::group::Moto logs"
+              cat /tmp/moto.log || true
+              echo "::endgroup::"
+            fi
+
             return 1
           }
 
@@ -146,7 +161,9 @@ jobs:
             "pg_isready --host=127.0.0.1 --port=5432 --username=hedystia --dbname=hedystia_test"
 
           wait_for_service "Moto S3" \
-            "curl --fail --silent http://127.0.0.1:9090/"
+            "curl --fail --silent --show-error http://127.0.0.1:9090/moto-api/"
+
+          echo "All services are ready."
 
       - name: Install dependencies
         run: pnpm install
