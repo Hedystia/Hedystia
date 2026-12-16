@@ -555,6 +555,50 @@ export function getOwner(): OwnerType | null {
   return Owner;
 }
 
+/** @internal - Switch the active owner without running a callback. */
+export function setOwner(owner: OwnerType | null): void {
+  Owner = owner;
+}
+
+/** @internal - Switch the active dependency listener. */
+export function setListener(listener: Computation<any> | null): void {
+  Listener = listener;
+}
+
+/** @internal - Create an isolated scope that inherits context but not parent ownership. */
+export function createScope(parent: OwnerType | null): {
+  owner: OwnerType;
+  dispose: () => void;
+} {
+  const root: OwnerType = { _owned: null, _cleanups: null, _owner: parent, _context: null };
+  let disposed = false;
+  const dispose = () => {
+    if (disposed) {
+      return;
+    }
+    disposed = true;
+    if (parent?._owned) {
+      const index = parent._owned.indexOf(root);
+      if (index !== -1) {
+        parent._owned.splice(index, 1);
+      }
+    }
+    cleanRoot(root);
+  };
+  return { owner: root, dispose };
+}
+
+/** @internal - Add a cleanup to a specific owner. */
+export function addOwnerCleanup(owner: OwnerType | null, fn: () => void): void {
+  if (owner === null) {
+    return;
+  }
+  if (owner._cleanups === null) {
+    owner._cleanups = [];
+  }
+  owner._cleanups.push(fn);
+}
+
 /** @internal */
 function cleanRoot(root: OwnerType): void {
   disposeNode(root);
