@@ -132,6 +132,30 @@ jobs:
           sudo systemctl daemon-reload
           sudo systemctl enable --now moto-s3
 
+          for attempt in $(seq 1 30); do
+            if curl --fail --silent --show-error \
+              http://127.0.0.1:9090/moto-api/ > /dev/null; then
+              echo "Moto S3 is ready."
+              exit 0
+            fi
+
+            if ! systemctl is-active --quiet moto-s3; then
+              break
+            fi
+
+            sleep 1
+          done
+
+          echo "::group::Moto service status"
+          systemctl status moto-s3 --no-pager || true
+          echo "::endgroup::"
+
+          echo "::group::Moto logs"
+          sudo journalctl -u moto-s3 --no-pager -n 100 || true
+          echo "::endgroup::"
+
+          exit 1
+
       - name: Wait for services
         run: |
           wait_for_service() {
@@ -151,12 +175,6 @@ jobs:
 
             echo "::error::$name failed to become ready."
 
-            if [ "$name" = "Moto S3" ]; then
-              echo "::group::Moto logs"
-              sudo journalctl -u moto-s3 --no-pager -n 100 || true
-              echo "::endgroup::"
-            fi
-
             return 1
           }
 
@@ -165,9 +183,6 @@ jobs:
 
           wait_for_service "PostgreSQL" \
             "pg_isready --host=127.0.0.1 --port=5432 --username=hedystia --dbname=hedystia_test"
-
-          wait_for_service "Moto S3" \
-            "curl --fail --silent --show-error http://127.0.0.1:9090/moto-api/"
 
           echo "All services are ready."
 
