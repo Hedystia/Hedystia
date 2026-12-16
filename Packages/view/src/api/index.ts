@@ -15,7 +15,12 @@ import {
   renderComponentElement,
 } from "../jsx/element";
 import { hydrate as hydrateView, mount } from "../render/engine";
-import { flushPending, resolveNodes, Suspense, Portal as ViewPortal } from "../render/flow";
+import {
+  flushPending,
+  resolveNodes,
+  Portal as ViewPortal,
+  Suspense as ViewSuspense,
+} from "../render/flow";
 import type { Owner } from "../types";
 import {
   startTransition,
@@ -37,6 +42,12 @@ import {
   useSyncExternalStore,
   useTransition,
 } from "./hooks";
+import {
+  renderToPipeableStream,
+  renderToReadableStream,
+  renderToStaticMarkup,
+  renderToString,
+} from "./server";
 
 export {
   startTransition,
@@ -65,6 +76,44 @@ const CONTEXT_TYPE = Symbol.for("react.context");
 const PROVIDER_TYPE = Symbol.for("react.provider");
 const PORTAL_TYPE = Symbol.for("react.portal");
 const FRAGMENT_MARKER = Symbol("view.fragment");
+
+const pendingSubtree = new WeakMap<Comment, PromiseLike<any>>();
+
+function collectPending(
+  value: any,
+  result: PromiseLike<any>[] = [],
+  seen = new Set<any>(),
+): PromiseLike<any>[] {
+  if (value === null || value === undefined || typeof value === "boolean") {
+    return result;
+  }
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      collectPending(item, result, seen);
+    }
+    return result;
+  }
+  if (typeof value === "function") {
+    return result;
+  }
+  if (typeof Node !== "undefined" && value instanceof Node) {
+    if (seen.has(value)) {
+      return result;
+    }
+    seen.add(value);
+    if (value instanceof Comment) {
+      const pending = pendingSubtree.get(value);
+      if (pending) {
+        result.push(pending);
+      }
+      return result;
+    }
+    for (const child of Array.from(value.childNodes)) {
+      collectPending(child, result, seen);
+    }
+  }
+  return result;
+}
 
 export const version = "19.0.0";
 
@@ -487,29 +536,38 @@ export function unstable_batchedUpdates<T>(callback: (arg?: T) => T, arg?: T): T
 export function lazy(loader: () => PromiseLike<any>): any {
   let status = 0;
   let resolved: any;
-  let error: any;
+  let failure: any;
+  let loadPromise: PromiseLike<any> | undefined;
   const waiters = new Set<() => void>();
+  const notifyWaiters = () => {
+    for (const notify of waiters) {
+      notify();
+    }
+    waiters.clear();
+  };
   const load = () => {
     if (status !== 0) {
       return;
     }
     status = 1;
-    loader().then(
+    let result: PromiseLike<any>;
+    try {
+      result = loader();
+    } catch (error) {
+      failure = error;
+      status = 3;
+      return;
+    }
+    loadPromise = Promise.resolve(result).then(
       (module) => {
         resolved = module?.default ? module.default : module;
         status = 2;
-        for (const notify of waiters) {
-          notify();
-        }
-        waiters.clear();
+        notifyWaiters();
       },
       (reason) => {
-        error = reason;
+        failure = reason;
         status = 3;
-        for (const notify of waiters) {
-          notify();
-        }
-        waiters.clear();
+        notifyWaiters();
       },
     );
   };
@@ -532,13 +590,56 @@ export function lazy(loader: () => PromiseLike<any>): any {
       return renderComponentElement(resolved, props);
     }
     if (status === 3) {
-      throw error;
+      throw failure;
+    }
+    if (typeof document !== "undefined") {
+      const marker = document.createComment("view:pending");
+      if (loadPromise) {
+        pendingSubtree.set(marker, loadPromise);
+      }
+      return marker;
     }
     return null;
   }
-  (LazyComponent as any).$$typeof = MEMO_TYPE;
+  (LazyComponent as any).$typeof = MEMO_TYPE;
   (LazyComponent as any).type = resolved;
   return LazyComponent;
+}
+
+export function Suspense(props: { fallback?: any; children: any }): any {
+  if (typeof props.children === "function") {
+    return ViewSuspense(props);
+  }
+  const [, forceUpdate] = useState(0);
+  const pending = collectPending(props.children);
+  useEffect(
+    () => {
+      if (pending.length === 0) {
+        return undefined;
+      }
+      let cancelled = false;
+      Promise.all(pending).then(
+        () => {
+          if (!cancelled) {
+            forceUpdate((value: number) => value + 1);
+          }
+        },
+        () => {
+          if (!cancelled) {
+            forceUpdate((value: number) => value + 1);
+          }
+        },
+      );
+      return () => {
+        cancelled = true;
+      };
+    },
+    pending.length === 0 ? [] : pending,
+  );
+  if (pending.length > 0) {
+    return props.fallback ?? null;
+  }
+  return props.children;
 }
 
 export const StrictMode = Fragment;
@@ -573,7 +674,16 @@ export function mountView(component: any, target: HTMLElement) {
   return mount(component, target);
 }
 
-export { Fragment, hydrateView, mount, Suspense, ViewPortal as Portal };
+export {
+  Fragment,
+  hydrateView,
+  mount,
+  renderToPipeableStream,
+  renderToReadableStream,
+  renderToStaticMarkup,
+  renderToString,
+  ViewPortal as Portal,
+};
 
 export default {
   version,
@@ -622,6 +732,10 @@ export default {
   useState,
   useSyncExternalStore,
   useTransition,
+  renderToPipeableStream,
+  renderToReadableStream,
+  renderToString,
+  renderToStaticMarkup,
   __SECRET_INTERNALS_DO_NOT_USE_OR_YOU_WILL_BE_FIRED,
 };
 
