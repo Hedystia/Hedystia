@@ -1,5 +1,5 @@
 /**
- * Development JSX runtime entry for @hedystia/view/api.
+ * Development JSX runtime entry for @hedystia/view.
  */
 
 export type { JSX } from "../jsx.d";
