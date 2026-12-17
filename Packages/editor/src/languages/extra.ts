@@ -1,4 +1,5 @@
 import type { BuiltinLanguage } from "./builtin";
+import { jsLanguage, yamlLanguage } from "./builtin";
 import type { IMonarchLanguage } from "./types";
 
 function wordLanguage(
@@ -893,4 +894,149 @@ const extraLanguages: BuiltinLanguage[] = [
   },
 ];
 
-export const extraBuiltinLanguages: BuiltinLanguage[] = extraLanguages;
+const jsoncLanguage: IMonarchLanguage = {
+  tokenizer: {
+    root: [
+      [/\/\/.*$/, "comment"],
+      [/\/\*/, { token: "comment", next: "comment" }],
+      [/"(?:[^"\\]|\\.)*"(?=\s*:)/, "key"],
+      [/"(?:[^"\\]|\\.)*"/, "string"],
+      [/\b(?:true|false|null)\b/, "keyword"],
+      [/-?\d+(?:\.\d+)?(?:e[+-]?\d+)?/i, "number"],
+      [/[{}[\]]/, "@brackets"],
+      [/[:,]/, "delimiter"],
+      [/\s+/, "white"],
+      [/[^"{}[\]:,\s/]+/, "identifier"],
+    ],
+    comment: [
+      [/[^/*]+/, "comment"],
+      [/\*\//, { token: "comment", next: "@pop" }],
+      [/[/*]/, "comment"],
+    ],
+  },
+};
+
+const astroLanguage: IMonarchLanguage = {
+  tokenizer: {
+    root: [
+      [/^---\s*$/, { token: "delimiter", next: "frontmatter" }],
+      [/<!--/, { token: "comment", next: "comment" }],
+      [/<\/?([a-zA-Z][\w-]*)/, "tag"],
+      [/\s+/, "white"],
+      [/[a-zA-Z_:][\w:.-]*(?=\s*=)/, "attribute.name"],
+      [/"[^"]*"/, "attribute.value"],
+      [/='[^']*'/, "attribute.value"],
+      [/\/?>/, "tag"],
+      [/\{/, { token: "delimiter.bracket", next: "expression" }],
+      [/[^<{]+/, "text"],
+    ],
+    frontmatter: [
+      [/^---\s*$/, { token: "delimiter", next: "@pop" }],
+      [/\/\/.*$/, "comment"],
+      [/"(?:[^"\\]|\\.)*"/, "string"],
+      [/'(?:[^'\\]|\\.)*'/, "string"],
+      [/\b\d+(?:\.\d+)?\b/, "number"],
+      [
+        /\b(?:import|export|const|let|var|function|return|if|else|from|interface|type|async|await|true|false|null)\b/,
+        "keyword",
+      ],
+      [/[a-zA-Z_$][\w$]*/, "identifier"],
+      [/[{}()[\]]/, "@brackets"],
+      [/[^\S\n]+/, "white"],
+      [/[^\s]+/, "operator"],
+    ],
+    expression: [
+      [/\}/, { token: "delimiter.bracket", next: "@pop" }],
+      [/"(?:[^"\\]|\\.)*"/, "string"],
+      [/'(?:[^'\\]|\\.)*'/, "string"],
+      [/\b\d+(?:\.\d+)?\b/, "number"],
+      [/\b(?:const|let|var|function|return|if|else|true|false|null|new|await|async)\b/, "keyword"],
+      [/[a-zA-Z_$][\w$]*/, "identifier"],
+      [/[^}]+/, "identifier"],
+    ],
+    comment: [
+      [/[^-]+/, "comment"],
+      [/-->/, { token: "comment", next: "@pop" }],
+      [/-/, "comment"],
+    ],
+  },
+};
+
+const luauKeywords = [
+  "and",
+  "break",
+  "do",
+  "else",
+  "elseif",
+  "end",
+  "false",
+  "for",
+  "function",
+  "if",
+  "in",
+  "local",
+  "nil",
+  "not",
+  "or",
+  "repeat",
+  "return",
+  "then",
+  "true",
+  "until",
+  "while",
+  "continue",
+  "type",
+  "export",
+  "typeof",
+  "declare",
+];
+
+const requestedLanguages: BuiltinLanguage[] = [
+  {
+    extension: {
+      id: "tsx",
+      extensions: [".tsx"],
+      aliases: ["TSX", "tsx"],
+      mimetypes: ["text/tsx"],
+    },
+    monarch: jsLanguage(true),
+  },
+  {
+    extension: {
+      id: "jsonc",
+      extensions: [".jsonc"],
+      aliases: ["JSON with Comments", "jsonc"],
+      mimetypes: ["application/jsonc"],
+    },
+    monarch: jsoncLanguage,
+  },
+  {
+    extension: {
+      id: "yml",
+      extensions: [".yml"],
+      aliases: ["YML", "yml", "YAML"],
+      mimetypes: ["text/yaml"],
+    },
+    monarch: yamlLanguage,
+  },
+  {
+    extension: {
+      id: "luau",
+      extensions: [".luau"],
+      aliases: ["Luau", "luau"],
+      mimetypes: ["text/x-luau"],
+    },
+    monarch: wordLanguage(luauKeywords, { lineComment: "--" }),
+  },
+  {
+    extension: {
+      id: "astro",
+      extensions: [".astro"],
+      aliases: ["Astro", "astro"],
+      mimetypes: ["text/astro"],
+    },
+    monarch: astroLanguage,
+  },
+];
+
+export const extraBuiltinLanguages: BuiltinLanguage[] = [...extraLanguages, ...requestedLanguages];
