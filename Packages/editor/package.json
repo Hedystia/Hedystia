@@ -1,0 +1,50 @@
+{
+  "name": "@hedystia/editor",
+  "version": "2.5.3",
+  "description": "Browser code editor with models, languages, tokens, themes, find, minimap, completions and diff editing with zero runtime dependencies.",
+  "homepage": "https://docs.hedystia.com",
+  "private": false,
+  "keywords": [
+    "hedystia",
+    "editor",
+    "code-editor",
+    "browser",
+    "diff",
+    "syntax-highlighting",
+    "typescript"
+  ],
+  "license": "MIT",
+  "type": "commonjs",
+  "sideEffects": false,
+  "types": "./dist/index.d.cts",
+  "main": "./dist/index.cjs",
+  "module": "./dist/index.mjs",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.cts",
+      "import": "./dist/index.mjs",
+      "require": "./dist/index.cjs"
+    }
+  },
+  "files": [
+    "dist",
+    "readme.md"
+  ],
+  "scripts": {
+    "build": "tsdown --config-loader unrun",
+    "dev": "tsdown --watch"
+  },
+  "devDependencies": {
+    "@types/bun": "catalog:",
+    "typescript": "catalog:"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Hedystia/Hedystia"
+  },
+  "author": {
+    "name": "Hedystia",
+    "email": "contact@hedystia.com",
+    "url": "https://github.com/Hedystia"
+  }
+}
