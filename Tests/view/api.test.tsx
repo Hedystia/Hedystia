@@ -2,11 +2,6 @@
 /** @jsxImportSource @hedystia/view */
 
 import {
-  createElement as rootCreateElement,
-  useEffect as rootUseEffect,
-  useState as rootUseState,
-} from "@hedystia/view";
-import {
   Component,
   createContext,
   createElement,
@@ -31,7 +26,7 @@ import {
   useReducer,
   useRef,
   useState,
-} from "@hedystia/view/api";
+} from "@hedystia/view";
 import { describe, expect, it } from "vitest";
 
 function createTarget(): HTMLElement {
@@ -63,8 +58,8 @@ describe("View API", () => {
     const target = createTarget();
     let effectRuns = 0;
     function App() {
-      const [count] = rootUseState(1);
-      rootUseEffect(() => {
+      const [count] = useState(1);
+      useEffect(() => {
         effectRuns++;
       }, [count]);
       return <p>{`${count}`}</p>;
@@ -211,9 +206,9 @@ describe("View API", () => {
     const target = createTarget();
     function App() {
       const [text] = useState("ok");
-      return rootCreateElement("span", null, text);
+      return createElement("span", null, text);
     }
-    renderInto(rootCreateElement(App, null), target);
+    renderInto(createElement(App, null), target);
     expect(target.textContent).toBe("ok");
   });
 
