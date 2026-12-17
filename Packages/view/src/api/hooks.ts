@@ -349,7 +349,23 @@ const promiseState = new WeakMap<
 
 export function use<T>(input: any): T {
   if (input && typeof input === "object" && "_id" in input && "_defaultValue" in input) {
-    return useContext<T>(input);
+    if (activeRecord && !activeRecord.disposed) {
+      activeRecord.contextIds.add(input._id);
+    }
+    let owner = getOwner();
+    while (owner) {
+      if (owner._context && input._id in owner._context) {
+        return val(owner._context[input._id]) as T;
+      }
+      owner = owner._owner;
+    }
+    if (input._defaultValue !== undefined) {
+      return input._defaultValue as T;
+    }
+    if ("$$typeof" in input) {
+      return undefined as T;
+    }
+    throw new Error(`Context not found: ${String(input._id)}`);
   }
   if (input && typeof input.then === "function") {
     const record = currentHook();
