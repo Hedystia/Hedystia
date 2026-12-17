@@ -109,7 +109,19 @@ export interface IEditorColorizerOptions {
   enabled?: boolean;
 }
 
+import type { EditorFeatureConfiguration } from "../editor/config";
+
+export interface IEditorGuidesOptions {
+  bracketPairs?: boolean;
+  indentation?: boolean;
+  highlightActiveBracketPair?: boolean;
+}
+
 export interface IEditorOptions {
+  /** Per-editor feature switches. Any feature can be disabled with `false`. */
+  features?: Partial<EditorFeatureConfiguration>;
+  guides?: IEditorGuidesOptions;
+  touchMode?: boolean;
   readOnly?: boolean;
   domReadOnly?: boolean;
   theme?: string;
@@ -285,7 +297,11 @@ export interface IDiffEditorOptions extends IEditorOptions {
   renderSideBySideInlineBreakpoint?: number;
   useInlineViewWhenSpaceIsLimited?: boolean;
   ignoreTrimWhitespace?: boolean;
+  ignoreAllWhitespace?: boolean;
+  ignoreCase?: boolean;
   renderIndicators?: boolean;
+  enableWordLevelDiff?: boolean;
+  renderActions?: boolean;
   originalEditable?: boolean;
   diffAlgorithm?: "legacy" | "advanced" | "smart";
   hideUnchangedRegions?: {
