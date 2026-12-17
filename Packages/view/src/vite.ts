@@ -4,10 +4,29 @@ import { type Plugin, transformWithOxc } from "vite";
 export interface ViewPluginOptions {
   include?: string[];
   exclude?: string[];
+  /** Add resolve aliases so react and react-dom imports use @hedystia/view. */
+  compatAliases?: boolean;
 }
 
 export interface ViewPluginResult {
   plugins: Plugin[];
+}
+
+export interface ViewAlias {
+  find: RegExp;
+  replacement: string;
+}
+
+/** Return Vite aliases that route react and react-dom imports to @hedystia/view. */
+export function viewAliases(packageName = "@hedystia/view"): ViewAlias[] {
+  return [
+    { find: /^react$/, replacement: packageName },
+    { find: /^react-dom$/, replacement: packageName },
+    { find: /^react\/jsx-runtime$/, replacement: `${packageName}/jsx-runtime` },
+    { find: /^react\/jsx-dev-runtime$/, replacement: `${packageName}/jsx-dev-runtime` },
+    { find: /^react-dom\/client$/, replacement: `${packageName}/client` },
+    { find: /^react-dom\/server$/, replacement: `${packageName}/server` },
+  ];
 }
 
 /** Compile selected JSX modules separately for the browser and static server renderer. */
@@ -41,5 +60,18 @@ export function viewPlugin(options: ViewPluginOptions = {}): ViewPluginResult {
       },
     },
   };
-  return { plugins: [plugin] };
+  const plugins: Plugin[] = [plugin];
+  if (options.compatAliases) {
+    plugins.push({
+      name: "@hedystia/view:compat-aliases",
+      config() {
+        return {
+          resolve: {
+            alias: viewAliases(),
+          },
+        };
+      },
+    });
+  }
+  return { plugins };
 }
