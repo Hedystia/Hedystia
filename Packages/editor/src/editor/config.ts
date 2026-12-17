@@ -29,6 +29,33 @@ export interface EditorFeatureConfiguration {
   goToDefinition?: boolean;
   findReferences?: boolean;
   outline?: boolean;
+  snippets?: boolean;
+  emmet?: boolean;
+  linkedEditing?: boolean;
+  formatSelection?: boolean;
+  onTypeFormatting?: boolean;
+  autoSave?: boolean;
+  markdownPreview?: boolean;
+  mergeConflicts?: boolean;
+  plugins?: boolean;
+  workspace?: boolean;
+  frameworks?: boolean;
+  exportHtml?: boolean;
+  colorPicker?: boolean;
+  bracketGuides?: boolean;
+  indentGuides?: boolean;
+  touchMode?: boolean;
+  accessibility?: boolean;
+  largeFileOptimizations?: boolean;
+  autoTypings?: boolean;
+  lazyLanguages?: boolean;
+  collaboration?: boolean;
+  ghostText?: boolean;
+  lsp?: boolean;
+  diffWordLevel?: boolean;
+  diffActions?: boolean;
+  unicode?: boolean;
+  wordWrap?: boolean;
 }
 
 export interface TypeScriptServiceConfiguration {
@@ -136,6 +163,33 @@ const defaultConfiguration: EditorConfiguration = {
     goToDefinition: true,
     findReferences: true,
     outline: true,
+    snippets: true,
+    emmet: true,
+    linkedEditing: true,
+    formatSelection: true,
+    onTypeFormatting: true,
+    autoSave: true,
+    markdownPreview: true,
+    mergeConflicts: true,
+    plugins: true,
+    workspace: true,
+    frameworks: true,
+    exportHtml: true,
+    colorPicker: true,
+    bracketGuides: true,
+    indentGuides: true,
+    touchMode: true,
+    accessibility: true,
+    largeFileOptimizations: true,
+    autoTypings: true,
+    lazyLanguages: true,
+    collaboration: true,
+    ghostText: true,
+    lsp: true,
+    diffWordLevel: true,
+    diffActions: true,
+    unicode: true,
+    wordWrap: true,
   },
   languages: {
     enabled: true,
