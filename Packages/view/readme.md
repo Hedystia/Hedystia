@@ -18,6 +18,33 @@ The Vite plugin selects the static JSX runtime for server builds and the reactiv
 
 See [static builds and islands](https://docs.hedystia.com/view/render/static) for a complete example, activation strategies and serialization requirements, and [View Router](https://docs.hedystia.com/client/router) for typed SPA navigation.
 
+## Use as a React replacement
+
+You can alias `react` and `react-dom` to `@hedystia/view` in `package.json`, similar to `preact/compat`, and import from those package names directly:
+
+```json
+{
+  "dependencies": {
+    "react": "npm:@hedystia/view",
+    "react-dom": "npm:@hedystia/view"
+  }
+}
+```
+
+For Vite, route the aliases with the plugin or helper:
+
+```ts
+import { defineConfig } from "vite";
+import { viewAliases, viewPlugin } from "@hedystia/view/vite";
+
+export default defineConfig({
+  plugins: [...viewPlugin({ compatAliases: true }).plugins],
+  resolve: { alias: viewAliases() },
+});
+```
+
+`viewPlugin({ compatAliases: true })` adds the aliases automatically; `viewAliases()` lets you add them manually. `react`, `react-dom`, `react/jsx-runtime`, `react/jsx-dev-runtime`, `react-dom/client` and `react-dom/server` all resolve to View entry points.
+
 ## Installation
 
 ```bash
