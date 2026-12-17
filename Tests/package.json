@@ -24,6 +24,7 @@
     "@hedystia/better-auth-typeorm": "^0.2.0",
     "@hedystia/client": "workspace:*",
     "@hedystia/db": "workspace:*",
+    "@hedystia/editor": "workspace:*",
     "@hedystia/swagger": "workspace:*",
     "@hedystia/types": "workspace:*",
     "@hedystia/validations": "workspace:*",
