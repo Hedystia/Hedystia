@@ -27,7 +27,8 @@
     "./Packages/integrations/database/better-auth",
     "./Packages/query",
     "./Packages/router",
-    "./Tests"
+    "./Tests",
+    "./Packages/editor"
   ],
   "scripts": {
     "build": "turbo run build",
