@@ -103,7 +103,19 @@ export class MonarchTokenizer {
         let action = rule.action;
         let token = typeof action === "string" ? action : (action.token ?? defaultToken);
         if (typeof action === "object" && action.cases) {
-          const caseAction = action.cases[matchedText];
+          let caseAction = action.cases[matchedText];
+          if (caseAction === undefined) {
+            const keywords = this.language.keywords;
+            const typeKeywords = this.language.typeKeywords;
+            if (Array.isArray(keywords) && keywords.includes(matchedText)) {
+              caseAction = action.cases["@keywords"];
+            } else if (Array.isArray(typeKeywords) && typeKeywords.includes(matchedText)) {
+              caseAction = action.cases["@typeKeywords"];
+            }
+            if (caseAction === undefined) {
+              caseAction = action.cases["@default"];
+            }
+          }
           if (caseAction !== undefined) {
             if (typeof caseAction === "string") {
               token = caseAction;
@@ -135,7 +147,11 @@ export class MonarchTokenizer {
           }
           if (action.switchTo) {
             stack[stack.length - 1] = action.switchTo;
-          } else if (action.next) {
+          } else if (action.next === "@pop") {
+            if (stack.length > 1) {
+              stack.pop();
+            }
+          } else if (action.next && action.next !== "@push") {
             stack[stack.length - 1] = action.next;
           } else if (action.next === undefined && action.pop === undefined) {
             // keep state
