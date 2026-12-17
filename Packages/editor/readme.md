@@ -116,6 +116,21 @@ Built-in language services are also included with zero external dependencies:
 
 Register completion, hover, formatting, definition, reference, rename, signature, code action, document symbol, semantic token, inlay hint, folding, link and highlight providers with `languages.register*Provider`.
 
+## Additional features
+
+Every feature can be disabled globally with `configureEditor({ features: { name: false } })` or per editor with `editor.create(container, { features: { name: false } })`.
+
+- Snippets (`parseSnippet`, `toSnippet`) and Emmet (`expandEmmet`, `tryEmmetExpansion`).
+- Word wrap, indent guides, bracket guides and bracket pair colorization, sticky scroll, clickable minimap, color picker, linked editing, accessibility announcements, touch mode, large-file viewport rendering.
+- `AutosaveController`, `MergeConflictResolver`, safe `renderMarkdown` and `MarkdownPreview`.
+- `PluginHost`, `EditorWorkspace` with tabs, file tree and split view, HTML export (`exportHtml`, `exportHtmlFragment`) and `createReadOnlyViewer`.
+- React, Vue and Svelte adapters (`createReactEditor`, `createVueEditor`, `svelteEditor`, `bindEditorToElement`).
+- `CollaborationSession` with WebSocket and memory transports, presence and remote cursors, plus `GhostTextController` for inline suggestions.
+- `LspClient` JSON-RPC client for WebSocket, Worker and custom transports, lazy language and theme loading (`registerLazyLanguage`, `loadLanguage`, `loadTheme`), and Unicode grapheme helpers.
+- `AutoTypings` automatic declaration loading for imports (`AutoTypings.create`, `createAutoTypings`).
+- Diff editor word-level diff, whitespace/case options and accept/reject change helpers.
+- Generic diagnostics, hover, symbols, folding and code actions for Python, Rust, Go, YAML, TOML, Lua, Luau, Astro and TSX.
+
 ## Configuration
 
 Use `configureEditor` to enable or disable editor features and built-in language services. Configuration is global and providers read it live, so updates take effect immediately.
