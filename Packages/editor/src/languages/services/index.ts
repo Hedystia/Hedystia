@@ -1,4 +1,5 @@
 import { registerCssServices } from "./css";
+import { registerGenericServices } from "./generic";
 import { registerHtmlServices } from "./html";
 import { registerJsonServices } from "./json";
 import { registerMarkdownServices } from "./markdown";
@@ -17,6 +18,7 @@ export function registerBuiltinServices(): Array<{ dispose(): void }> {
     ...registerCssServices(),
     ...registerHtmlServices(),
     ...registerMarkdownServices(),
+    ...registerGenericServices(),
   ];
   return registeredDisposables;
 }
