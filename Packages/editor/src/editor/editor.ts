@@ -108,7 +108,7 @@ const DEFAULT_OPTIONS: Required<IStandaloneEditorConstructionOptions> = {
   lineHeight: 0,
   fontSize: 14,
   fontFamily:
-    "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono', 'Courier New', monospace",
+    "ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', 'Courier New', monospace",
   fontWeight: "normal",
   fontLigatures: false,
   letterSpacing: 0,
@@ -488,6 +488,12 @@ export class CodeEditor {
     this.model =
       options.model ??
       new TextModel(options.value ?? "", options.language ?? config.defaultLanguage ?? "plaintext");
+    if (!options.model && (options.tabSize !== undefined || options.insertSpaces !== undefined)) {
+      this.model.updateOptions({
+        tabSize: options.tabSize,
+        insertSpaces: options.insertSpaces,
+      });
+    }
     trackModelForMarkers(this.model);
 
     this.root = createElement("div", "he-editor");
@@ -546,6 +552,7 @@ export class CodeEditor {
     this.applyTheme();
     this.options.tabSize = this.model.getOptions().tabSize;
     this.options.insertSpaces = this.model.getOptions().insertSpaces;
+    this.updateFolds();
     this.layout();
   }
 
@@ -1073,7 +1080,7 @@ export class CodeEditor {
   }
 
   hasWidgetFocus(): boolean {
-    return Boolean(this.findRefs.root.contains(document.activeElement));
+    return Boolean(this.root.contains(document.activeElement));
   }
 
   // ---------------------------------------------------------------------------
