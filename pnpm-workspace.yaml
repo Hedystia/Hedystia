@@ -12,6 +12,7 @@ packages:
   - "./Packages/integrations/database/better-auth"
   - "./Packages/query"
   - "./Packages/router"
+  - "./Packages/editor"
   - "./Tests"
 
 allowBuilds:
