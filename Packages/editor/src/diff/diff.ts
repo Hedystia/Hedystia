@@ -1,6 +1,7 @@
 import { DisposableStore } from "../core/disposable";
 import { Emitter } from "../core/events";
 import { Range } from "../core/range";
+import { isFeatureEnabled } from "../editor/config";
 import { createElement, ensureStyles } from "../editor/dom";
 import { CodeEditor } from "../editor/editor";
 import { TextModel } from "../model/textModel";
@@ -71,9 +72,18 @@ export function computeDiffChanges(
   originalText: string,
   modifiedText: string,
   ignoreTrimWhitespace = false,
+  ignoreAllWhitespace = false,
+  ignoreCase = false,
 ): IDiffComputationResult {
-  const normalize = (line: string) =>
-    ignoreTrimWhitespace ? line.replace(/\s+$/u, "").trim() : line;
+  const normalize = (line: string) => {
+    let value = line;
+    if (ignoreAllWhitespace) {
+      value = value.replace(/\s+/gu, "");
+    } else if (ignoreTrimWhitespace) {
+      value = value.replace(/\s+$/u, "").trim();
+    }
+    return ignoreCase ? value.toLowerCase() : value;
+  };
   const original = splitLines(originalText).map(normalize);
   const modified = splitLines(modifiedText).map(normalize);
   const pairs = lcsPairs(original, modified);
@@ -174,6 +184,50 @@ export function computeDiffChanges(
   }
   pushGap(original.length, modified.length);
   return { identical: changes.length === 0, changes, quitEarly: false };
+}
+
+export interface WordDiffPart {
+  value: string;
+  kind: "same" | "change";
+}
+
+/** Compute a word-level diff between two lines. */
+export function computeWordDiff(
+  originalLine: string,
+  modifiedLine: string,
+): { original: WordDiffPart[]; modified: WordDiffPart[] } {
+  const originalTokens = originalLine.match(/\s+|\w+|[^\w\s]+/g) ?? [];
+  const modifiedTokens = modifiedLine.match(/\s+|\w+|[^\w\s]+/g) ?? [];
+  const pairs = lcsPairs(originalTokens, modifiedTokens);
+  const original: WordDiffPart[] = [];
+  const modified: WordDiffPart[] = [];
+  const push = (parts: WordDiffPart[], value: string, kind: WordDiffPart["kind"]) => {
+    const last = parts[parts.length - 1];
+    if (last && last.kind === kind) {
+      last.value += value;
+    } else {
+      parts.push({ value, kind });
+    }
+  };
+  let oi = 0;
+  let mi = 0;
+  const appendGap = (oEnd: number, mEnd: number) => {
+    for (; oi < oEnd; oi++) {
+      push(original, originalTokens[oi] ?? "", "change");
+    }
+    for (; mi < mEnd; mi++) {
+      push(modified, modifiedTokens[mi] ?? "", "change");
+    }
+  };
+  for (const [i, j] of pairs ?? []) {
+    appendGap(i, j);
+    push(original, originalTokens[i] ?? "", "same");
+    push(modified, modifiedTokens[j] ?? "", "same");
+    oi = i + 1;
+    mi = j + 1;
+  }
+  appendGap(originalTokens.length, modifiedTokens.length);
+  return { original, modified };
 }
 
 function createModelFromOption(
@@ -367,6 +421,53 @@ export class DiffEditor {
     this.modifiedEditor.focus();
   }
 
+  /** Accept one change from the modified side into the original model. */
+  acceptChange(index: number): boolean {
+    const change = this.getLineChanges()[index];
+    if (!change) {
+      return false;
+    }
+    const originalLines = this.originalModel.getLinesContent();
+    const modifiedLines = this.modifiedModel.getLinesContent();
+    const replacement = modifiedLines.slice(
+      change.modifiedStartLineNumber - 1,
+      Math.max(change.modifiedStartLineNumber - 1, change.modifiedEndLineNumber),
+    );
+    const start = change.originalStartLineNumber - 1;
+    const end = Math.max(start, change.originalEndLineNumber);
+    const next = [...originalLines.slice(0, start), ...replacement, ...originalLines.slice(end)];
+    this.originalModel.setValue(next.join("\n"));
+    return true;
+  }
+
+  /** Reject one change from the modified side and restore the original text. */
+  rejectChange(index: number): boolean {
+    const change = this.getLineChanges()[index];
+    if (!change) {
+      return false;
+    }
+    const originalLines = this.originalModel.getLinesContent();
+    const modifiedLines = this.modifiedModel.getLinesContent();
+    const replacement = originalLines.slice(
+      change.originalStartLineNumber - 1,
+      Math.max(change.originalStartLineNumber - 1, change.originalEndLineNumber),
+    );
+    const start = Math.max(0, change.modifiedStartLineNumber - 1);
+    const end = Math.min(modifiedLines.length, Math.max(start, change.modifiedEndLineNumber));
+    const next = [...modifiedLines.slice(0, start), ...replacement, ...modifiedLines.slice(end)];
+    this.modifiedModel.setValue(next.join("\n"));
+    return true;
+  }
+
+  acceptAllChanges(): void {
+    this.modifiedModel.setValue(this.modifiedModel.getValue());
+    this.originalModel.setValue(this.modifiedModel.getValue());
+  }
+
+  rejectAllChanges(): void {
+    this.modifiedModel.setValue(this.originalModel.getValue());
+  }
+
   getLineChanges(): IDiffLineChange[] {
     return computeDiffChanges(
       this.originalModel.getValue(),
@@ -380,6 +481,8 @@ export class DiffEditor {
       this.originalModel.getValue(),
       this.modifiedModel.getValue(),
       Boolean(this.options.ignoreTrimWhitespace),
+      Boolean(this.options.ignoreAllWhitespace),
+      Boolean(this.options.ignoreCase),
     );
   }
 
@@ -427,6 +530,8 @@ export class DiffEditor {
       this.originalModel.getValue(),
       this.modifiedModel.getValue(),
       Boolean(this.options.ignoreTrimWhitespace),
+      Boolean(this.options.ignoreAllWhitespace),
+      Boolean(this.options.ignoreCase),
     );
     const originalEdits: Array<{
       range: Range;
@@ -470,6 +575,77 @@ export class DiffEditor {
             },
           });
         }
+      }
+    }
+    if (this.options.enableWordLevelDiff !== false && isFeatureEnabled("diffWordLevel")) {
+      for (const change of result.changes) {
+        if (change.kind !== "replace") {
+          continue;
+        }
+        for (
+          let line = change.modifiedStartLineNumber;
+          line <= Math.min(change.modifiedEndLineNumber, change.modifiedStartLineNumber + 80);
+          line++
+        ) {
+          const originalLineNumber =
+            change.originalStartLineNumber + (line - change.modifiedStartLineNumber);
+          if (
+            line > this.modifiedModel.getLineCount() ||
+            originalLineNumber > this.originalModel.getLineCount()
+          ) {
+            continue;
+          }
+          const words = computeWordDiff(
+            this.originalModel.getLineContent(originalLineNumber),
+            this.modifiedModel.getLineContent(line),
+          );
+          let column = 1;
+          for (const part of words.original) {
+            if (part.kind === "change") {
+              originalEdits.push({
+                range: new Range(
+                  originalLineNumber,
+                  column,
+                  originalLineNumber,
+                  column + part.value.length,
+                ),
+                options: {
+                  isWholeLine: false,
+                  className: "he-diff-word-delete",
+                  linesDecorationsClassName: "",
+                },
+              });
+            }
+            column += part.value.length;
+          }
+          column = 1;
+          for (const part of words.modified) {
+            if (part.kind === "change") {
+              modifiedEdits.push({
+                range: new Range(line, column, line, column + part.value.length),
+                options: {
+                  isWholeLine: false,
+                  className: "he-diff-word-insert",
+                  linesDecorationsClassName: "",
+                },
+              });
+            }
+            column += part.value.length;
+          }
+        }
+      }
+    }
+    if (this.options.renderActions && isFeatureEnabled("diffActions")) {
+      for (const change of result.changes) {
+        const line = Math.max(1, change.modifiedStartLineNumber);
+        modifiedEdits.push({
+          range: new Range(line, 1, line, 1),
+          options: {
+            isWholeLine: false,
+            className: "he-diff-change-action",
+            linesDecorationsClassName: "he-diff-action-glyph",
+          },
+        });
       }
     }
     this.originalDecorations?.set(originalEdits);
