@@ -1,6 +1,6 @@
 # @hedystia/editor
 
-Browser code editor inspired by Monaco: models, languages, syntax tokens, themes, decorations, find and replace, minimap, folding, completions, hover, commands and diff editing. It has **zero runtime dependencies**.
+Browser code editor with models, languages, syntax tokens, themes, decorations, find and replace, minimap, folding, completions, hover, commands and diff editing. It has **zero runtime dependencies**.
 
 ```sh
 npm install @hedystia/editor
@@ -104,12 +104,12 @@ languages.setMonarchTokensProvider("myLang", {
 const tokens = editor.tokenize("let value = 1;", "myLang");
 ```
 
-Built-in languages include JavaScript, TypeScript, JSX/TSX, JSON, HTML, CSS, Markdown, Python, shell, SQL, YAML, XML, C, C++, C#, Java, Go, Rust, PHP, Ruby, Kotlin, Swift, Scala, Dart, Lua, Perl, R, PowerShell, Dockerfile, INI, TOML, GraphQL, Protocol Buffers, LaTeX, Vue, Svelte, Handlebars, Julia, Elixir, Erlang, Haskell, Clojure, Diff, Makefile and plain text.
+Built-in languages include JavaScript, TypeScript, JSX/TSX (`tsx`), JSON, JSON with Comments (`jsonc`), HTML, CSS, Markdown, Python (`python`), shell, SQL, YAML (`yaml`), YML (`yml`), XML, C, C++, C#, Java, Go, Rust (`rust`), PHP, Ruby, Kotlin, Swift, Scala, Dart, Lua (`lua`), Luau (`luau`), Perl, R, PowerShell, Dockerfile, INI, TOML (`toml`), GraphQL, Protocol Buffers, LaTeX, Vue, Svelte, Handlebars, Astro (`astro`), Julia, Elixir, Erlang, Haskell, Clojure, Diff, Makefile and plain text.
 
 Built-in language services are also included with zero external dependencies:
 
 - TypeScript/JavaScript: completions, snippets, hover, formatting, diagnostics, document symbols, definitions, references, rename, signature help and code actions.
-- JSON: validation, completions, hover, formatting and document symbols.
+- JSON and JSONC: validation, completions, hover, formatting and document symbols. JSONC accepts comments and trailing commas.
 - CSS: property/value completions, hover and color information.
 - HTML: tag/attribute completions and hover.
 - Markdown: snippet completions and heading/code-fence folding.
