@@ -55,6 +55,20 @@ const didChangeModelEmitter = new Emitter<{
   newModelUrl: string | null;
 }>();
 const didChangeModelContentEmitter = new Emitter<{ model: TextModel; event: unknown }>();
+const didChangeModelDecorationsEmitter = new Emitter<{
+  model: TextModel;
+  oldDecorations: string[];
+  newDecorations: import("../model/types").IModelDecoration[];
+}>();
+const didChangeModelOptionsEmitter = new Emitter<{
+  model: TextModel;
+  newOptions: ReturnType<TextModel["getOptions"]>;
+}>();
+const didChangeModelMarkersEmitter = new Emitter<{
+  model: TextModel;
+  owner: string;
+  markers: IMarkerData[];
+}>();
 const didCreateDiffEditorEmitter = new Emitter<DiffEditor>();
 const didChangeMarkersEmitter = markerService.onDidChangeMarkers;
 
@@ -81,6 +95,19 @@ function trackModel(model: TextModel): TextModel {
     }),
     model.onDidChangeContent((event) => {
       didChangeModelContentEmitter.fire({ model, event });
+    }),
+    model.onDidChangeDecorations((event) => {
+      didChangeModelDecorationsEmitter.fire({
+        model,
+        oldDecorations: event.oldDecorations,
+        newDecorations: event.newDecorations,
+      });
+    }),
+    model.onDidChangeOptions((options) => {
+      didChangeModelOptionsEmitter.fire({ model, newOptions: options });
+    }),
+    model.onDidChangeMarkers((event) => {
+      didChangeModelMarkersEmitter.fire({ model, owner: event.owner, markers: event.markers });
     }),
     model.onWillDispose(() => {
       willDisposeModelEmitter.fire(model);
@@ -338,13 +365,15 @@ export const editor = {
   onDidChangeModelLanguage: didChangeModelLanguageEmitter.event,
   onDidChangeModel: didChangeModelEmitter.event,
   onDidChangeModelContent: didChangeModelContentEmitter.event,
+  onDidChangeModelDecorations: didChangeModelDecorationsEmitter.event,
+  onDidChangeModelOptions: didChangeModelOptionsEmitter.event,
   onDidCreateDiffEditor: didCreateDiffEditorEmitter.event,
-  onDidChangeModelMarkers: didChangeMarkersEmitter,
+  onDidChangeModelMarkers: didChangeModelMarkersEmitter.event,
   onDidChangeMarkers: didChangeMarkersEmitter,
   onDidChangeConfiguration: onDidChangeEditorConfig,
   onDidRegisterCommand,
   getBasicLanguageConfiguration,
-  // Compatibility placeholders mirroring Monaco namespace helpers that are not needed in this implementation.
+  // Compatibility placeholders for namespace helpers that are not needed in this implementation.
   getLanguages: () => languages.getLanguages(),
   getLanguage: (languageId: string) => languages.getLanguage(languageId),
   getModelsForLanguage: (languageId: string) =>
