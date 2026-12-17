@@ -18,7 +18,7 @@ export interface IWebWorker {
 let workerId = 0;
 
 /**
- * Create a browser worker proxy compatible with Monaco's createWebWorker shape.
+ * Create a browser worker proxy with a createWebWorker-compatible shape.
  * When a real Worker is available it is used; otherwise an inert local proxy is returned
  * so editor APIs keep working in SSR, tests or restricted environments.
  */
