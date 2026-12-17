@@ -1,5 +1,5 @@
 /**
- * JSX runtime entry for @hedystia/view/api.
+ * JSX runtime entry for @hedystia/view.
  * Uses the same direct DOM JSX runtime as @hedystia/view.
  */
 
