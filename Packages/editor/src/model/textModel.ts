@@ -162,6 +162,29 @@ export class TextModel {
     this.optionsEmitter.fire({ ...next });
   }
 
+  getEOL(): string {
+    return this.eol;
+  }
+
+  setEOL(eol: string): void {
+    if (eol !== "\n" && eol !== "\r\n" && eol !== "\r") {
+      return;
+    }
+    this.eol = eol;
+  }
+
+  pushEOL(eol: string): void {
+    this.setEOL(eol);
+  }
+
+  getVersionId(): number {
+    return this.version;
+  }
+
+  getValueLength(): number {
+    return this.getValue().length;
+  }
+
   getValue(eol = this.eol): string {
     return this.lines.join(eol);
   }
@@ -234,7 +257,7 @@ export class TextModel {
   getLineLastNonWhitespaceColumn(lineNumber: number): number {
     const line = this.getLineContent(lineNumber);
     const trimmed = line.replace(/\s+$/, "");
-    return trimmed.length === 0 ? 0 : trimmed.length + 1;
+    return trimmed.length;
   }
 
   getOffsetAt(position: IPosition): number {
