@@ -40,8 +40,9 @@ export type {
   IDiffComputationResult,
   IDiffEditorModel,
   IDiffLineChange,
+  WordDiffPart,
 } from "./diff/diff";
-export { computeDiffChanges, DiffEditor } from "./diff/diff";
+export { computeDiffChanges, computeWordDiff, DiffEditor } from "./diff/diff";
 export type {
   CssServiceConfiguration,
   EditorConfiguration,
@@ -76,6 +77,124 @@ export {
   onDidChangeTheme,
   setTheme,
 } from "./editor/theme";
+export type {
+  AutoTypingsLikeModel,
+  AutoTypingsOptions,
+  Registry,
+  TypingSymbol,
+} from "./features/autoTypings";
+export {
+  AutoTypings,
+  clearSharedTypings,
+  createAutoTypings,
+  extractImportPackages,
+  extractTypingSymbols,
+  getAutoTypingCompletions,
+  getSharedTypings,
+  parsePackageJson,
+  setSharedTypings,
+  typeFileUrl,
+  typeSourceUrl,
+} from "./features/autoTypings";
+export type {
+  CollaborationMessage,
+  CollaborationOptions,
+  CollaborationPresence,
+  CollaborationTransport,
+  GhostTextOptions,
+  GhostTextProvider,
+  GhostTextProviderContext,
+  WebSocketCollaborationOptions,
+} from "./features/collaboration";
+export {
+  CollaborationSession,
+  createMemoryTransportPair,
+  GhostTextController,
+  WebSocketCollaborationTransport,
+} from "./features/collaboration";
+export type { ConflictChoice, ConflictResolution, MergeConflict } from "./features/conflicts";
+export {
+  MergeConflictResolver,
+  parseMergeConflicts,
+  resolveConflictText,
+} from "./features/conflicts";
+export type {
+  EditorBindingOptions,
+  EditorHandle,
+  SvelteEditorActionOptions,
+} from "./features/frameworks";
+export {
+  bindEditorToElement,
+  createReactEditor,
+  createSvelteEditor,
+  createVueEditor,
+  svelteEditor,
+} from "./features/frameworks";
+export type { GenericProviderResult } from "./features/genericLanguages";
+export {
+  GENERIC_SERVICE_LANGUAGES,
+  genericCodeActions,
+  genericDiagnostics,
+  genericFoldingRanges,
+  genericHover,
+  genericSymbols,
+} from "./features/genericLanguages";
+export type { LazyLanguageDefinition, LazyLanguageModule } from "./features/lazy";
+export {
+  getLazyLanguageIds,
+  isLanguageLoaded,
+  loadLanguage,
+  loadLanguageJson,
+  loadLanguages,
+  loadTheme,
+  onDidLoadLanguage,
+  registerLazyLanguage,
+  registerLazyTokensProvider,
+} from "./features/lazy";
+export type {
+  LspClientOptions,
+  LspDiagnostic,
+  LspPosition,
+  LspRange,
+  LspTransport,
+} from "./features/lsp";
+export { LspClient } from "./features/lsp";
+export type { MarkdownPreviewOptions } from "./features/markdownPreview";
+export { escapeMarkdownHtml, MarkdownPreview, renderMarkdown } from "./features/markdownPreview";
+export type {
+  AutosaveOptions,
+  AutosaveSnapshot,
+  EditorPlugin,
+  HtmlExportOptions,
+  PluginContext,
+  PluginPanel,
+  WorkspaceFile,
+  WorkspaceOptions,
+} from "./features/productivity";
+export {
+  AutosaveController,
+  createReadOnlyViewer,
+  EditorWorkspace,
+  escapeHtmlText,
+  exportHtml,
+  exportHtmlFragment,
+  findColors,
+  formatColor,
+  getColorDecorations,
+  PluginHost,
+  renderMarkdownPreview,
+} from "./features/productivity";
+export type { EmmetResult, ParsedSnippet, SnippetTabStop } from "./features/snippets";
+export { expandEmmet, isEmmetAbbreviation, parseSnippet, toSnippet } from "./features/snippets";
+export type { GraphemeSegment } from "./features/unicode";
+export {
+  graphemeLength,
+  isBidirectional,
+  moveOffsetByGrapheme,
+  nextGraphemeRange,
+  previousGraphemeRange,
+  splitGraphemes,
+} from "./features/unicode";
 export {
   getLanguage,
   getLanguageConfiguration,
