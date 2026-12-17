@@ -30,7 +30,7 @@ const commonLineComment = (token: string): IMonarchLanguage => ({
   },
 });
 
-const jsLanguage = (ts = false): IMonarchLanguage => ({
+export const jsLanguage = (ts = false): IMonarchLanguage => ({
   ...commonLineComment("identifier"),
   keywords: [
     "break",
@@ -135,7 +135,7 @@ const jsLanguage = (ts = false): IMonarchLanguage => ({
   },
 });
 
-const jsonLanguage: IMonarchLanguage = {
+export const jsonLanguage: IMonarchLanguage = {
   tokenizer: {
     root: [
       [/"(?:[^"\\]|\\.)*"(?=\s*:)/, "key"],
@@ -373,7 +373,7 @@ const sqlLanguage: IMonarchLanguage = {
   },
 };
 
-const yamlLanguage: IMonarchLanguage = {
+export const yamlLanguage: IMonarchLanguage = {
   tokenizer: {
     root: [
       [/#.*$/, "comment"],
@@ -450,7 +450,7 @@ export const builtinLanguages: BuiltinLanguage[] = [
   {
     extension: {
       id: "typescript",
-      extensions: [".ts", ".tsx", ".mts", ".cts"],
+      extensions: [".ts", ".mts", ".cts"],
       aliases: ["TypeScript", "typescript", "ts"],
       mimetypes: ["text/typescript"],
     },
@@ -459,7 +459,7 @@ export const builtinLanguages: BuiltinLanguage[] = [
   {
     extension: {
       id: "json",
-      extensions: [".json", ".jsonc"],
+      extensions: [".json"],
       aliases: ["JSON", "json"],
       mimetypes: ["application/json"],
     },
@@ -522,7 +522,7 @@ export const builtinLanguages: BuiltinLanguage[] = [
   {
     extension: {
       id: "yaml",
-      extensions: [".yml", ".yaml"],
+      extensions: [".yaml"],
       aliases: ["YAML", "yaml"],
       mimetypes: ["text/yaml"],
     },
