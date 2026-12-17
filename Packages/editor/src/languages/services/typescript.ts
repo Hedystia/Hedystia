@@ -1,6 +1,7 @@
 import type { Position } from "../../core/position";
 import { Range } from "../../core/range";
 import { getEditorConfig, isFeatureEnabled, isTypeScriptServiceEnabled } from "../../editor/config";
+import { getAutoTypingCompletions } from "../../features/autoTypings";
 import type { TextModel } from "../../model/textModel";
 import { languages } from "../index";
 import type {
@@ -479,6 +480,22 @@ export function registerTypeScriptServices(): { dispose(): void }[] {
               range,
             });
           }
+          if (isFeatureEnabled("autoTypings")) {
+            for (const typing of getAutoTypingCompletions()) {
+              if (prefix && !typing.name.toLowerCase().startsWith(prefix)) {
+                continue;
+              }
+              suggestions.push({
+                label: typing.name,
+                kind: 5,
+                detail: typing.packageName || "typed package",
+                documentation: `\`\`\`ts\n${typing.signature}\n\`\`\``,
+                insertText: typing.name,
+                sortText: `0${typing.name}`,
+                range,
+              });
+            }
+          }
           if (getEditorConfig().languages.typescript.snippets !== false) {
             for (const snippet of SNIPPETS) {
               if (prefix && !snippet.label.toLowerCase().startsWith(prefix)) {
@@ -515,6 +532,15 @@ export function registerTypeScriptServices(): { dispose(): void }[] {
           );
           if (KEYWORDS[word.word]) {
             return { contents: [{ value: `**${word.word}** — ${KEYWORDS[word.word]}` }], range };
+          }
+          if (isFeatureEnabled("autoTypings")) {
+            const typing = getAutoTypingCompletions().find((item) => item.name === word.word);
+            if (typing) {
+              return {
+                contents: [{ value: `\`\`\`ts\n${typing.signature}\n\`\`\`` }],
+                range,
+              };
+            }
           }
           const builtin = BUILTINS[word.word];
           if (builtin) {
