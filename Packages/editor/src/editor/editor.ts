@@ -4,6 +4,8 @@ import { KeyCode, KeyMod, keybindingFromEvent, keyCodeFromKeyboardEvent } from "
 import { type IPosition, Position } from "../core/position";
 import { type IRange, Range } from "../core/range";
 import { type ISelection, Selection } from "../core/selection";
+import { findColors } from "../features/productivity";
+import { expandEmmet, isEmmetAbbreviation, parseSnippet } from "../features/snippets";
 import { getProviders, onDidChangeProviders } from "../languages/features";
 import { getLanguageConfiguration, getTokenizer } from "../languages/registry";
 import type { CompletionItem, FoldingRange, Hover, SignatureHelp } from "../languages/types";
@@ -17,6 +19,7 @@ import type {
 } from "../model/types";
 import type { IStandaloneEditorConstructionOptions } from "../types/options";
 import {
+  type EditorFeatureConfiguration,
   getEditorConfig,
   isFeatureEnabled,
   isLanguageEnabled,
@@ -243,6 +246,9 @@ const DEFAULT_OPTIONS: Required<IStandaloneEditorConstructionOptions> = {
   maxTokenizationLineLength: 20000,
   stopRenderingLineAfter: 10000,
   unicodeHighlight: {},
+  features: {},
+  guides: { bracketPairs: true, indentation: true, highlightActiveBracketPair: true },
+  touchMode: false,
   value: null,
   model: null,
 };
@@ -268,6 +274,8 @@ function mergeOptions(
     parameterHints: { ...base.parameterHints, ...next.parameterHints },
     inlayHints: { ...base.inlayHints, ...next.inlayHints },
     unicodeHighlight: { ...base.unicodeHighlight, ...next.unicodeHighlight },
+    features: { ...base.features, ...next.features },
+    guides: { ...base.guides, ...next.guides },
   };
 }
 
@@ -331,9 +339,12 @@ export class CodeEditor {
   private readonly suggestEl: HTMLDivElement;
   private readonly hoverEl: HTMLDivElement;
   private readonly contextEl: HTMLDivElement;
+  private readonly stickyEl: HTMLDivElement;
+  private readonly liveEl: HTMLDivElement;
   private readonly disposables: Array<{ dispose(): void }> = [];
   private readonly modelDisposables: Array<{ dispose(): void }> = [];
   private readonly keyCommands = new Map<number, (event: KeyboardEvent) => void>();
+  private readonly suggestHandlers = new Map<string, () => void>();
   private readonly actions = new Map<string, IEditorAction>();
   private readonly contentWidgets = new Map<string, IContentWidget>();
   private readonly overlayWidgets = new Map<string, IOverlayWidget>();
@@ -535,6 +546,13 @@ export class CodeEditor {
     this.contextEl = createElement("div", "he-widget he-context-menu");
     this.contextEl.style.display = "none";
     this.root.appendChild(this.contextEl);
+    this.stickyEl = createElement("div", "he-sticky-scroll");
+    this.stickyEl.style.display = "none";
+    this.root.appendChild(this.stickyEl);
+    this.liveEl = createElement("div", "he-live-region");
+    this.liveEl.setAttribute("aria-live", "polite");
+    this.liveEl.setAttribute("aria-atomic", "true");
+    this.root.appendChild(this.liveEl);
 
     container.appendChild(this.root);
     this.registerDefaultActions();
@@ -615,6 +633,7 @@ export class CodeEditor {
         this.root.removeEventListener("mouseleave", this.handleMouseLeave);
         this.root.removeEventListener("contextmenu", this.handleContextMenu);
         this.root.removeEventListener("dblclick", this.handleDoubleClick);
+        this.minimapEl.removeEventListener("mousedown", this.handleMinimapMouseDown);
         this.scrollEl.removeEventListener("scroll", this.handleScroll);
         this.scrollEl.removeEventListener("wheel", this.handleWheel);
         this.inputEl.removeEventListener("keydown", this.handleKeyDown);
@@ -637,6 +656,7 @@ export class CodeEditor {
     this.root.addEventListener("mouseleave", this.handleMouseLeave);
     this.root.addEventListener("contextmenu", this.handleContextMenu);
     this.root.addEventListener("dblclick", this.handleDoubleClick);
+    this.minimapEl.addEventListener("mousedown", this.handleMinimapMouseDown);
     this.scrollEl.addEventListener("scroll", this.handleScroll);
     this.scrollEl.addEventListener("wheel", this.handleWheel, { passive: false });
     this.inputEl.addEventListener("keydown", this.handleKeyDown);
@@ -673,6 +693,14 @@ export class CodeEditor {
         this.disposables.push({ dispose: () => window.removeEventListener("resize", onResize) });
       }
     }
+  }
+
+  /** True when a global config switch and the per-editor switch both allow a feature. */
+  isFeatureEnabled(feature: keyof EditorFeatureConfiguration): boolean {
+    if (this.options.features?.[feature] === false) {
+      return false;
+    }
+    return isFeatureEnabled(feature);
   }
 
   private applyTheme(): void {
@@ -729,13 +757,35 @@ export class CodeEditor {
             String(lineCount).length * this.charWidth + 34,
           );
     this.root.style.setProperty("--he-gutter-width", `${this.gutterWidth}px`);
-    const minimapEnabled = Boolean(this.options.minimap?.enabled) && isFeatureEnabled("minimap");
+    const minimapEnabled =
+      Boolean(this.options.minimap?.enabled) && this.isFeatureEnabled("minimap");
     this.minimapEl.style.display = minimapEnabled ? "block" : "none";
     this.overviewEl.style.right = minimapEnabled ? "76px" : "0px";
     this.overviewEl.style.display =
       this.options.overviewRuler?.enabled === false ? "none" : "block";
     this.root.classList.toggle("he-readonly", Boolean(this.options.readOnly));
     this.root.setAttribute("aria-readonly", this.options.readOnly ? "true" : "false");
+    const wrap = this.isFeatureEnabled("wordWrap") && this.options.wordWrap !== "off";
+    this.root.classList.toggle("he-word-wrap", wrap);
+    this.root.classList.toggle(
+      "he-touch",
+      this.isFeatureEnabled("touchMode") && Boolean(this.options.touchMode),
+    );
+    this.root.classList.toggle(
+      "he-guides",
+      this.isFeatureEnabled("indentGuides") && this.options.guides?.indentation !== false,
+    );
+    this.root.classList.toggle(
+      "he-bracket-guides",
+      this.isFeatureEnabled("bracketGuides") && this.options.guides?.bracketPairs !== false,
+    );
+    this.root.classList.toggle(
+      "he-bracket-colorization",
+      this.isFeatureEnabled("bracketGuides") &&
+        this.options.bracketPairColorization?.enabled !== false,
+    );
+    this.liveEl.style.display = this.isFeatureEnabled("accessibility") ? "block" : "none";
+    this.minimapEl.style.pointerEvents = minimapEnabled ? "auto" : "none";
   }
 
   getLayoutInfo(): {
@@ -800,6 +850,10 @@ export class CodeEditor {
   // ---------------------------------------------------------------------------
   // Model and content
   // ---------------------------------------------------------------------------
+
+  getDomNode(): HTMLElement {
+    return this.root;
+  }
 
   getModel(): TextModel {
     return this.model;
@@ -1069,6 +1123,65 @@ export class CodeEditor {
       source,
       reason,
     });
+    if (this.isFeatureEnabled("accessibility")) {
+      const lineText = this.model.getLineContent(position.lineNumber);
+      this.liveEl.textContent = `Line ${position.lineNumber}, column ${position.column}: ${lineText}`;
+      if (this.options.linkedEditing && this.isFeatureEnabled("linkedEditing")) {
+        this.updateLinkedEditing();
+      }
+    }
+  }
+
+  private getLinkedTagRanges(): Range[] {
+    const position = this.getPosition();
+    const line = this.model.getLineContent(position.lineNumber);
+    const pattern = /<\/?([A-Za-z][\w:-]*)/g;
+    let match = pattern.exec(line);
+    while (match !== null) {
+      const startColumn = match.index + match[0].length - (match[1]?.length ?? 0) + 1;
+      const endColumn = startColumn + (match[1]?.length ?? 0);
+      if (position.column >= startColumn && position.column <= endColumn) {
+        const name = match[1] ?? "";
+        const ranges: Range[] = [
+          new Range(position.lineNumber, startColumn, position.lineNumber, endColumn),
+        ];
+        const tagPattern = new RegExp(`<\\/?${name}(?=[\\s>/])`, "g");
+        const text = this.model.getValue();
+        let tagMatch = tagPattern.exec(text);
+        while (tagMatch !== null) {
+          const offset = tagMatch.index + (tagMatch[0].startsWith("</") ? 2 : 1);
+          const pos = this.model.getPositionAt(offset);
+          ranges.push(
+            new Range(pos.lineNumber, pos.column, pos.lineNumber, pos.column + name.length),
+          );
+          tagMatch = tagPattern.exec(text);
+        }
+        return ranges;
+      }
+      match = pattern.exec(line);
+    }
+    return [];
+  }
+
+  private updateLinkedEditing(): void {
+    if (!this.isFeatureEnabled("linkedEditing")) {
+      return;
+    }
+    const ranges = this.getLinkedTagRanges();
+    if (ranges.length < 2) {
+      return;
+    }
+    this.linkedEditingRanges = ranges;
+  }
+
+  private linkedEditingRanges: Range[] = [];
+
+  /** Return ranges of the matching HTML/JSX tag names at the cursor. */
+  getLinkedEditingRanges(): Range[] {
+    if (!this.isFeatureEnabled("linkedEditing")) {
+      return [];
+    }
+    return this.getLinkedTagRanges();
   }
 
   focus(): void {
@@ -1467,6 +1580,11 @@ export class CodeEditor {
     for (const range of this.getWordHighlights()) {
       addOverlay(range, "he-word-highlight");
     }
+    if (this.options.linkedEditing && this.isFeatureEnabled("linkedEditing")) {
+      for (const range of this.linkedEditingRanges) {
+        addOverlay(range, "he-linked-editing");
+      }
+    }
 
     const tokenStarts = tokens.map((token) => clamp(token.offset, 0, length));
     const boundaries = new Set<number>([0, length]);
@@ -1523,11 +1641,43 @@ export class CodeEditor {
     const fragment = document.createDocumentFragment();
     let visibleCount = 0;
     let maxLength = 0;
+    this.bracketDepth = 0;
+    const largeFile =
+      this.isFeatureEnabled("largeFileOptimizations") &&
+      this.options.largeFileOptimizations !== false &&
+      lineCount > 3000;
+    const visibleStart = largeFile
+      ? clamp(Math.floor(this.scrollEl.scrollTop / this.lineHeight) - 20, 1, lineCount)
+      : 1;
+    const visibleEnd = largeFile
+      ? clamp(
+          Math.ceil((this.scrollEl.scrollTop + this.height) / this.lineHeight) + 20,
+          1,
+          lineCount,
+        )
+      : lineCount;
+    let leadingHidden = 0;
+    if (largeFile) {
+      for (let line = 1; line < visibleStart; line++) {
+        if (!this.hiddenLines.has(line)) {
+          leadingHidden++;
+        }
+      }
+      if (leadingHidden > 0) {
+        const spacer = createElement("div", "he-spacer he-spacer-top");
+        spacer.style.height = `${leadingHidden * this.lineHeight}px`;
+        fragment.appendChild(spacer);
+      }
+    }
     for (let lineNumber = 1; lineNumber <= lineCount; lineNumber++) {
       if (this.hiddenLines.has(lineNumber)) {
         continue;
       }
       visibleCount++;
+      if (lineNumber < visibleStart || lineNumber > visibleEnd) {
+        maxLength = Math.max(maxLength, this.model.getLineContent(lineNumber).length);
+        continue;
+      }
       const lineText = this.model.getLineContent(lineNumber);
       maxLength = Math.max(maxLength, lineText.length);
       const line = createElement("div", "he-line");
@@ -1621,7 +1771,41 @@ export class CodeEditor {
           if (this.options.renderWhitespace === "all" && /^\s+$/.test(span.textContent ?? "")) {
             span.classList.add("he-whitespace");
           }
+          if (
+            this.isFeatureEnabled("bracketGuides") &&
+            this.options.bracketPairColorization?.enabled !== false
+          ) {
+            const bracketText = span.textContent ?? "";
+            if (/^[()[\]{}]$/.test(bracketText)) {
+              if (/[([{]/.test(bracketText)) {
+                this.bracketDepth++;
+              } else {
+                this.bracketDepth = Math.max(0, this.bracketDepth - 1);
+              }
+              span.classList.add(`he-bracket-color-${this.bracketDepth % 4}`);
+            }
+          }
           content.appendChild(span);
+        }
+      }
+      if (
+        this.isFeatureEnabled("colorPicker") &&
+        this.options.colorDecorators !== false &&
+        (this.model.getLanguageId() === "css" || this.model.getLanguageId() === "html")
+      ) {
+        for (const color of findColors(this.model)) {
+          if (color.lineNumber !== lineNumber) {
+            continue;
+          }
+          const swatch = createElement("span", "he-color-swatch");
+          swatch.style.background = color.value;
+          swatch.title = `${color.value} — click to pick a color`;
+          swatch.addEventListener("mousedown", (event) => {
+            event.preventDefault();
+            event.stopPropagation();
+            this.openColorPicker(color);
+          });
+          content.appendChild(swatch);
         }
       }
       this.selections.forEach((selection, index) => {
@@ -1657,6 +1841,20 @@ export class CodeEditor {
       }
     }
 
+    if (largeFile) {
+      let renderedLines = 0;
+      for (let line = visibleStart; line <= visibleEnd; line++) {
+        if (!this.hiddenLines.has(line)) {
+          renderedLines++;
+        }
+      }
+      const trailingHidden = Math.max(0, visibleCount - leadingHidden - renderedLines);
+      if (trailingHidden > 0) {
+        const spacer = createElement("div", "he-spacer he-spacer-bottom");
+        spacer.style.height = `${trailingHidden * this.lineHeight}px`;
+        fragment.appendChild(spacer);
+      }
+    }
     this.linesEl.replaceChildren(fragment);
     this.maxLineLength = maxLength;
     const totalLines = Math.max(1, visibleCount);
@@ -1671,9 +1869,73 @@ export class CodeEditor {
     this.contentWidth = this.gutterWidth + 6 + maxLength * this.charWidth + 40;
     this.scrollEl.style.minHeight = "100%";
     this.linesEl.style.minHeight = `${this.contentHeight}px`;
+    this.renderStickyScroll(lineCount, currentLine);
     this.renderMinimap();
     this.renderOverview();
     this.syncInput();
+  }
+
+  private bracketDepth = 0;
+
+  private renderStickyScroll(lineCount: number, currentLine: number): void {
+    if (
+      !this.isFeatureEnabled("stickyScroll") ||
+      this.options.stickyScroll?.enabled === false ||
+      lineCount < 2
+    ) {
+      this.stickyEl.style.display = "none";
+      return;
+    }
+    const maxLines = Math.max(1, Number(this.options.stickyScroll?.maxLineCount ?? 5));
+    const ancestors = this.foldRanges
+      .filter((range) => range.start < currentLine && range.end >= currentLine)
+      .sort((a, b) => a.start - b.start)
+      .slice(-maxLines);
+    if (ancestors.length === 0) {
+      this.stickyEl.style.display = "none";
+      this.stickyEl.replaceChildren();
+      return;
+    }
+    this.stickyEl.replaceChildren();
+    for (const range of ancestors) {
+      const row = createElement("div", "he-sticky-line");
+      row.textContent = this.model.getLineContent(range.start);
+      row.addEventListener("mousedown", () => {
+        this.setPosition({ lineNumber: range.start, column: 1 });
+      });
+      this.stickyEl.appendChild(row);
+    }
+    this.stickyEl.style.display = "block";
+  }
+
+  private openColorPicker(color: ReturnType<typeof findColors>[number]): void {
+    if (!this.isFeatureEnabled("colorPicker")) {
+      return;
+    }
+    const input = document.createElement("input");
+    input.type = "color";
+    input.value = `#${Math.round(color.red * 255)
+      .toString(16)
+      .padStart(2, "0")}${Math.round(color.green * 255)
+      .toString(16)
+      .padStart(2, "0")}${Math.round(color.blue * 255)
+      .toString(16)
+      .padStart(2, "0")}`;
+    input.className = "he-color-input";
+    input.addEventListener("input", () => {
+      const range = new Range(
+        color.lineNumber,
+        color.startColumn,
+        color.lineNumber,
+        color.endColumn,
+      );
+      this.pushUndo();
+      this.model.applyEdits([{ range, text: input.value }]);
+    });
+    input.addEventListener("blur", () => input.remove());
+    this.root.appendChild(input);
+    input.focus();
+    input.click();
   }
 
   private renderMinimap(): void {
@@ -2163,6 +2425,9 @@ export class CodeEditor {
       this.indentLines(1);
       return;
     }
+    if (selection.isEmpty() && this.isFeatureEnabled("emmet") && this.tryEmmetExpansion()) {
+      return;
+    }
     if (this.options.insertSpaces === false) {
       this.insertTextWithUndo("\t");
       return;
@@ -2171,6 +2436,76 @@ export class CodeEditor {
     const tabSize = Number(this.options.tabSize ?? 4);
     const spaces = tabSize - ((position.column - 1) % tabSize);
     this.insertTextWithUndo(" ".repeat(spaces));
+  }
+
+  /** Expand the Emmet abbreviation before the cursor when the language supports it. */
+  tryEmmetExpansion(): boolean {
+    if (!this.isFeatureEnabled("emmet")) {
+      return false;
+    }
+    const position = this.getPosition();
+    const line = this.model.getLineContent(position.lineNumber);
+    const before = line.slice(0, position.column - 1);
+    const match =
+      /([A-Za-z][\w-]*(?:[.#][\w-]+)*(?:\*\d+)?(?:>[A-Za-z][\w-]*(?:[.#][\w-]+)*(?:\*\d+)?)*)$/.exec(
+        before,
+      );
+    if (!match) {
+      return false;
+    }
+    const abbreviation = match[1] ?? "";
+    const languageId = this.model.getLanguageId();
+    const css = languageId === "css" || languageId === "scss" || languageId === "less";
+    const markup = ["html", "xml", "jsx", "tsx", "vue", "svelte", "astro"].includes(languageId);
+    if (!css && !markup) {
+      return false;
+    }
+    const explicit =
+      /[.#>*]/.test(abbreviation) ||
+      (css
+        ? /^[a-z]{1,4}(-?\d+)?$/.test(abbreviation)
+        : /^(?:div|span|p|a|img|ul|ol|li|h[1-6]|section|header|footer|main|nav|button|input|form|table|tr|td|br|hr|html|head|body|script|style|link|meta)$/.test(
+            abbreviation,
+          ));
+    if (!explicit || !isEmmetAbbreviation(abbreviation)) {
+      return false;
+    }
+    const expanded = expandEmmet(abbreviation, css ? "css" : "html").text;
+    const startColumn = position.column - abbreviation.length;
+    this.pushUndo();
+    this.model.applyEdits([
+      {
+        range: new Range(position.lineNumber, startColumn, position.lineNumber, position.column),
+        text: expanded,
+      },
+    ]);
+    const end = this.model.getPositionAt(
+      this.model.getOffsetAt(new Position(position.lineNumber, startColumn)) + expanded.length,
+    );
+    this.selections = [new Selection(end.lineNumber, end.column, end.lineNumber, end.column)];
+    this.render();
+    this.revealPosition(end);
+    this.fireCursorEvents("keyboard", 0);
+    this.syncInput();
+    return true;
+  }
+
+  private applySuggestAction(key: string, handler: () => void): string {
+    this.suggestHandlers.set(key, handler);
+    return key;
+  }
+
+  private applyCodeActionEdit(action: {
+    edit?: { edits: Array<{ resource: unknown; textEdit: { range: IRange; text: string } }> };
+  }): void {
+    const edits = action.edit?.edits
+      .filter((item) => String(item.resource) === String(this.model.uri))
+      .map((item) => item.textEdit);
+    if (edits && edits.length > 0) {
+      this.pushUndo();
+      this.model.applyEdits(edits);
+      this.render();
+    }
   }
 
   private moveLines(direction: -1 | 1, _copy: boolean): void {
@@ -2631,6 +2966,9 @@ export class CodeEditor {
     this.fireCursorEvents("keyboard", 0);
     this.syncInput();
     const char = nextValue.slice(Math.max(0, start - 1), start);
+    if (char && this.options.formatOnType && this.isFeatureEnabled("onTypeFormatting")) {
+      this.runOnTypeFormatting(char).catch(() => {});
+    }
     if (char && this.options.suggestOnTriggerCharacters) {
       const providers = getProviders<{ triggerCharacters?: string[] }>(
         "completion",
@@ -2641,6 +2979,39 @@ export class CodeEditor {
       }
     }
   };
+
+  private async runOnTypeFormatting(char: string): Promise<void> {
+    const providers = getProviders<{
+      autoFormatTriggerCharacters?: string[];
+      provideOnTypeFormattingEdits(
+        model: unknown,
+        position: Position,
+        ch: string,
+        options: unknown,
+        token: unknown,
+      ): Promise<Array<{ range: IRange; text: string }>> | Array<{ range: IRange; text: string }>;
+    }>("onTypeFormatting", this.model.getLanguageId());
+    for (const provider of providers) {
+      if (!provider.autoFormatTriggerCharacters?.includes(char)) {
+        continue;
+      }
+      const edits = await provider.provideOnTypeFormattingEdits(
+        this.model,
+        this.getPosition(),
+        char,
+        {
+          tabSize: Number(this.options.tabSize ?? 4),
+          insertSpaces: Boolean(this.options.insertSpaces ?? true),
+        },
+        { isCancellationRequested: false },
+      );
+      if (edits && edits.length > 0) {
+        this.pushUndo();
+        this.model.applyEdits(edits);
+        return;
+      }
+    }
+  }
 
   private handleCompositionStart = (): void => {
     this.composing = true;
@@ -2674,11 +3045,17 @@ export class CodeEditor {
     if (this.options.readOnly) {
       return;
     }
-    const text = event.clipboardData?.getData("text/plain") ?? "";
+    let text = event.clipboardData?.getData("text/plain") ?? "";
     if (!text) {
       return;
     }
     event.preventDefault();
+    if (
+      this.isFeatureEnabled("formatSelection") &&
+      (this.options.formatOnPaste || this.options.formatOnPasteEnabled)
+    ) {
+      text = text.replace(/[ \t]+$/gm, "");
+    }
     this.pushUndo();
     this.pasteEmitter.fire({ text, range: this.getSelection() });
     this.replaceSelections(text);
@@ -2824,6 +3201,30 @@ export class CodeEditor {
       );
     }
     event.preventDefault();
+  };
+
+  private handleMinimapMouseDown = (event: MouseEvent): void => {
+    if (!this.isFeatureEnabled("minimap") || !this.options.minimap?.enabled) {
+      return;
+    }
+    event.preventDefault();
+    event.stopPropagation();
+    const rect = this.minimapEl.getBoundingClientRect();
+    const ratio = clamp((event.clientY - rect.top) / Math.max(1, rect.height), 0, 1);
+    const maxScroll = Math.max(0, this.scrollEl.scrollHeight - this.height);
+    this.scrollEl.scrollTop = ratio * maxScroll;
+    this.render();
+    const move = (moveEvent: MouseEvent) => {
+      const nextRatio = clamp((moveEvent.clientY - rect.top) / Math.max(1, rect.height), 0, 1);
+      this.scrollEl.scrollTop = nextRatio * maxScroll;
+      this.render();
+    };
+    const up = () => {
+      window.removeEventListener("mousemove", move);
+      window.removeEventListener("mouseup", up);
+    };
+    window.addEventListener("mousemove", move);
+    window.addEventListener("mouseup", up);
   };
 
   private handleMouseMove = (event: MouseEvent): void => {
@@ -3379,7 +3780,11 @@ export class CodeEditor {
     }
     if (item.insertText === "") {
       this.hideSuggest();
-      if (item.detail && this.actions.has(item.detail)) {
+      const handler = item.detail ? this.suggestHandlers.get(item.detail) : undefined;
+      if (handler) {
+        this.suggestHandlers.delete(item.detail!);
+        handler();
+      } else if (item.detail && this.actions.has(item.detail)) {
         this.trigger("api", item.detail);
       }
       return;
@@ -3389,12 +3794,28 @@ export class CodeEditor {
     const range =
       item.range ??
       new Range(position.lineNumber, word.startColumn, position.lineNumber, position.column);
+    const parsed =
+      this.isFeatureEnabled("snippets") && item.insertText.includes("$")
+        ? parseSnippet(item.insertText)
+        : null;
+    const text = parsed ? parsed.text : item.insertText;
     this.pushUndo();
     const startOffset = this.model.getOffsetAt(range.getStartPosition());
-    this.model.applyEdits([{ range, text: item.insertText }]);
-    const cursor = this.model.getPositionAt(startOffset + item.insertText.length);
+    this.model.applyEdits([{ range, text }]);
+    const firstStop = parsed?.tabStops.find((stop) => stop.index > 0) ?? parsed?.tabStops[0];
+    const cursor = firstStop
+      ? this.model.getPositionAt(startOffset + firstStop.end)
+      : this.model.getPositionAt(startOffset + text.length);
+    const selectionStart = firstStop
+      ? this.model.getPositionAt(startOffset + firstStop.start)
+      : cursor;
     this.selections = [
-      new Selection(cursor.lineNumber, cursor.column, cursor.lineNumber, cursor.column),
+      new Selection(
+        selectionStart.lineNumber,
+        selectionStart.column,
+        cursor.lineNumber,
+        cursor.column,
+      ),
     ];
     this.hideSuggest();
     this.render();
@@ -3624,7 +4045,60 @@ export class CodeEditor {
     add({
       id: "editor.action.formatSelection",
       label: "Format Selection",
-      run: () => this.copySelection(),
+      run: async (editor) => {
+        if (!editor.isFeatureEnabled("formatSelection")) {
+          return false;
+        }
+        const selection = editor.getSelection();
+        if (selection.isEmpty()) {
+          return false;
+        }
+        const providers = getProviders<{
+          provideDocumentRangeFormattingEdits(
+            model: unknown,
+            range: IRange,
+            options: unknown,
+            token: unknown,
+          ):
+            | Promise<Array<{ range: IRange; text: string }>>
+            | Array<{ range: IRange; text: string }>;
+        }>("rangeFormatting", editor.getModel().getLanguageId());
+        const range = new Range(
+          selection.startLineNumber,
+          1,
+          selection.endLineNumber,
+          editor.getModel().getLineMaxColumn(selection.endLineNumber),
+        );
+        for (const provider of providers) {
+          const edits = await provider.provideDocumentRangeFormattingEdits(
+            editor.getModel(),
+            range,
+            {
+              tabSize: Number(editor.getOption("tabSize") ?? 4),
+              insertSpaces: Boolean(editor.getOption("insertSpaces") ?? true),
+            },
+            { isCancellationRequested: false },
+          );
+          if (edits && edits.length > 0) {
+            editor.pushUndo();
+            editor.getModel().applyEdits(edits);
+            editor.render();
+            return true;
+          }
+        }
+        const lines: string[] = [];
+        for (let line = selection.startLineNumber; line <= selection.endLineNumber; line++) {
+          const text = editor.getModel().getLineContent(line);
+          const trimmed = text.trim();
+          const baseIndent =
+            /^\s*/.exec(editor.getModel().getLineContent(selection.startLineNumber))?.[0] ?? "";
+          lines.push(trimmed ? baseIndent + trimmed.replace(/\s+/g, " ") : "");
+        }
+        editor.pushUndo();
+        editor.getModel().applyEdits([{ range, text: lines.join("\n") }]);
+        editor.render();
+        return true;
+      },
     });
     add({
       id: "editor.action.commentLine",
@@ -4003,12 +4477,23 @@ export class CodeEditor {
     if (symbols.length === 0) {
       return;
     }
-    this.suggestItems = symbols.map((symbol) => ({
-      label: symbol.name,
-      detail: symbol.detail,
-      kind: 18,
-      insertText: "",
-    }));
+    this.suggestHandlers.clear();
+    this.suggestItems = symbols.map((symbol) => {
+      const key = this.applySuggestAction(
+        `symbol:${symbol.name}:${symbol.selectionRange.startLineNumber}:${symbol.selectionRange.startColumn}`,
+        () => {
+          const range = Range.lift(symbol.selectionRange);
+          this.setSelection(range, "api");
+          this.revealRangeInCenter(range);
+        },
+      );
+      return {
+        label: symbol.name,
+        detail: symbol.detail ?? key,
+        kind: 18,
+        insertText: "",
+      };
+    });
     this.suggestIndex = 0;
     this.suggestVisible = true;
     this.renderSuggest();
@@ -4024,9 +4509,29 @@ export class CodeEditor {
         range: Range,
         context: unknown,
         token: unknown,
-      ): Promise<Array<{ title: string }>> | Array<{ title: string }>;
+      ):
+        | Promise<
+            Array<{
+              title: string;
+              edit?: {
+                edits: Array<{ resource: unknown; textEdit: { range: IRange; text: string } }>;
+              };
+              command?: { id: string };
+            }>
+          >
+        | Array<{
+            title: string;
+            edit?: {
+              edits: Array<{ resource: unknown; textEdit: { range: IRange; text: string } }>;
+            };
+            command?: { id: string };
+          }>;
     }>("codeAction", this.model.getLanguageId());
-    const actions: Array<{ title: string }> = [];
+    const actions: Array<{
+      title: string;
+      edit?: { edits: Array<{ resource: unknown; textEdit: { range: IRange; text: string } }> };
+      command?: { id: string };
+    }> = [];
     for (const provider of providers) {
       const result = await provider.provideCodeActions(
         this.model,
@@ -4041,11 +4546,25 @@ export class CodeEditor {
     if (actions.length === 0) {
       return;
     }
-    this.suggestItems = actions.map((action) => ({
-      label: action.title,
-      kind: 20,
-      insertText: "",
-    }));
+    this.suggestHandlers.clear();
+    this.suggestItems = actions.map((action) => {
+      const key = this.applySuggestAction(
+        `action:${action.title}:${this.suggestHandlers.size}`,
+        () => {
+          if (action.edit) {
+            this.applyCodeActionEdit(action);
+          } else if (action.command) {
+            this.trigger("api", action.command.id);
+          }
+        },
+      );
+      return {
+        label: action.title,
+        kind: 20,
+        insertText: "",
+        detail: key,
+      };
+    });
     this.suggestIndex = 0;
     this.suggestVisible = true;
     this.renderSuggest();
